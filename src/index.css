@@ -1,0 +1,423 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  /* Mitos Light Theme — exact mockup palette */
+  --bg-canvas: #faf8f2;
+  --bg-gradient: linear-gradient(180deg, #faf8f2 0%, #f7f7ff 100%);
+  --bg-surface: #ffffff;
+  --bg-subtle: #f3eef8;
+  --border-hairline: #e3d9ee;
+  --border-strong: #d4b9d1;
+
+  --text-primary: #2d233c;
+  --text-secondary: #5c516b;
+  --text-muted: #766a87;
+
+  --brand-ink: #3a0b6d;
+  --accent-primary: #3d1c6e;
+  --accent-primary-hover: #2d1254;
+  --accent-soft: #eae2f2;
+  --accent-text: #ffffff;
+
+  --action-indigo: #465097;
+  --action-indigo-text: #ffffff;
+  --action-sage: #4e6e47;
+  --action-sage-text: #ffffff;
+
+  --icon-circle-bg: #d4b9d1;
+  --icon-circle-fg: #573b54;
+  --dock-bg: #d9c3d8;
+  --dock-pill: #efe3ef;
+  --dock-ink: #3d1c6e;
+
+  /* 4 Signature Pastel Tiles (Light) */
+  --tile-guide-bg: #e4eedc;
+  --tile-guide-icon: #648570;
+  --tile-guide-sub: #4e6e47;
+
+  --tile-lost-bg: #eae2f2;
+  --tile-lost-icon: #8b76a4;
+  --tile-lost-sub: #765c99;
+
+  --tile-study-bg: #deeaf3;
+  --tile-study-icon: #6a8aa9;
+  --tile-study-sub: #5a7994;
+
+  --tile-todo-bg: #f7e8db;
+  --tile-todo-icon: #9a8068;
+  --tile-todo-sub: #8f6b4e;
+
+  --tile-label: #434343;
+
+  --highlight-bg: #fef3c7;
+  --highlight-text: #5b3207;
+  --status-ok: #4e6e47;
+  --status-ok-bg: #e6efe0;
+  --status-warn: #9a6324;
+  --status-warn-bg: #f6e8dc;
+  --status-alert: #b91c1c;
+  --status-alert-bg: #fef2f2;
+
+  /* Adaptive Accessibility Typography Variables */
+  --a11y-font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --a11y-font-scale: 1;
+  --a11y-word-spacing: 0em;
+  --a11y-letter-spacing: 0em;
+  --a11y-line-height: 1.6;
+}
+
+/* Calm Low-Glare Theme */
+html.theme-calm {
+  --bg-canvas: #eef1ec;
+  --bg-gradient: linear-gradient(180deg, #eff2ed 0%, #eaeef0 100%);
+  --bg-surface: #f7f9f6;
+  --bg-subtle: #e5ebe4;
+  --border-hairline: #cfd8ce;
+  --border-strong: #b4c2b5;
+  --text-primary: #1f2a24;
+  --text-secondary: #435249;
+  --text-muted: #5d6e64;
+  --brand-ink: #2b4c3f;
+  --accent-primary: #305749;
+  --accent-primary-hover: #234337;
+  --accent-soft: #dce8e2;
+  --accent-text: #ffffff;
+  --icon-circle-bg: #cfdcd5;
+  --icon-circle-fg: #2b4c3f;
+  --dock-bg: #cfdbd4;
+  --dock-pill: #edf3ef;
+  --dock-ink: #254539;
+}
+
+/* Mitos Dark Theme — exact mockup palette */
+html.dark {
+  --bg-canvas: #130c20;
+  --bg-gradient: linear-gradient(180deg, #1a1b2d 0%, #0e0317 100%);
+  --bg-surface: #211c30;
+  --bg-subtle: #2b243d;
+  --border-hairline: #3d354e;
+  --border-strong: #573b56;
+
+  --text-primary: #edf3e8;
+  --text-secondary: #cfc5dc;
+  --text-muted: #a698ba;
+
+  --brand-ink: #edf3e8;
+  --accent-primary: #7e597c;
+  --accent-primary-hover: #966d94;
+  --accent-soft: #3d354e;
+  --accent-text: #ffffff;
+
+  --action-indigo: #465097;
+  --action-indigo-text: #ffffff;
+  --action-sage: #304938;
+  --action-sage-text: #edf3e8;
+
+  --icon-circle-bg: #573b54;
+  --icon-circle-fg: #edf3e8;
+  --dock-bg: #573b56;
+  --dock-pill: #7e597c;
+  --dock-ink: #edf3e8;
+
+  /* 4 Signature Tiles (Dark) */
+  --tile-guide-bg: #304938;
+  --tile-guide-icon: #b9d7af;
+  --tile-guide-sub: #b9d7af;
+
+  --tile-lost-bg: #3d354e;
+  --tile-lost-icon: #d2bde8;
+  --tile-lost-sub: #d2bde8;
+
+  --tile-study-bg: #2b414e;
+  --tile-study-icon: #bdd7ec;
+  --tile-study-sub: #bdd7ec;
+
+  --tile-todo-bg: #4b3b32;
+  --tile-todo-icon: #eacbb3;
+  --tile-todo-sub: #eacbb3;
+
+  --tile-label: #edf3e8;
+
+  --highlight-bg: #443714;
+  --highlight-text: #fde68a;
+  --status-ok: #b9d7af;
+  --status-ok-bg: #263d2d;
+  --status-warn: #eacbb3;
+  --status-warn-bg: #42332a;
+  --status-alert: #fca5a5;
+  --status-alert-bg: #3b171b;
+}
+
+/* High Contrast WCAG AAA Theme */
+html.theme-high-contrast {
+  --bg-canvas: #000000;
+  --bg-gradient: linear-gradient(180deg, #000000 0%, #000000 100%);
+  --bg-surface: #0a0a0a;
+  --bg-subtle: #171717;
+  --border-hairline: #ffffff;
+  --border-strong: #ffeb3b;
+  --text-primary: #ffffff;
+  --text-secondary: #f5f5f5;
+  --text-muted: #e5e5e5;
+  --brand-ink: #ffeb3b;
+  --accent-primary: #ffeb3b;
+  --accent-primary-hover: #fff176;
+  --accent-soft: #222200;
+  --accent-text: #000000;
+  --action-indigo: #ffeb3b;
+  --action-indigo-text: #000000;
+  --action-sage: #69f0ae;
+  --action-sage-text: #000000;
+  --icon-circle-bg: #1c1c1c;
+  --icon-circle-fg: #ffeb3b;
+  --dock-bg: #171717;
+  --dock-pill: #ffeb3b;
+  --dock-ink: #ffffff;
+  --tile-guide-bg: #121212;
+  --tile-guide-icon: #69f0ae;
+  --tile-guide-sub: #69f0ae;
+  --tile-lost-bg: #121212;
+  --tile-lost-icon: #ffeb3b;
+  --tile-lost-sub: #ffeb3b;
+  --tile-study-bg: #121212;
+  --tile-study-icon: #80d8ff;
+  --tile-study-sub: #80d8ff;
+  --tile-todo-bg: #121212;
+  --tile-todo-icon: #ffd180;
+  --tile-todo-sub: #ffd180;
+  --tile-label: #ffffff;
+  --highlight-bg: #ffeb3b;
+  --highlight-text: #000000;
+  --status-ok: #69f0ae;
+  --status-ok-bg: #002914;
+  --status-warn: #ffd740;
+  --status-warn-bg: #2b2100;
+  --status-alert: #ff8a80;
+  --status-alert-bg: #330909;
+}
+
+@layer base {
+  html {
+    font-family: var(--a11y-font-family);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    scroll-behavior: smooth;
+    font-size: calc(16px * var(--a11y-font-scale));
+  }
+
+  body {
+    background: var(--bg-gradient);
+    background-attachment: fixed;
+    color: var(--text-primary);
+    word-spacing: var(--a11y-word-spacing);
+    letter-spacing: var(--a11y-letter-spacing);
+    line-height: var(--a11y-line-height);
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Nunito', 'IBM Plex Sans', system-ui, sans-serif;
+    text-wrap: balance;
+  }
+
+  html.dark body {
+    letter-spacing: calc(var(--a11y-letter-spacing) + 0.01em);
+  }
+
+  *:focus-visible {
+    outline: 2.5px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+}
+
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+@keyframes mitos-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.mitos-float {
+  animation: mitos-float 3.8s ease-in-out infinite;
+}
+
+.font-mono-tabular {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+html.reading-guide .adaptive-prose p:hover,
+html.reading-guide .adaptive-prose li:hover {
+  background-color: var(--accent-soft);
+  border-radius: 8px;
+}
+
+.mitos-tile {
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, box-shadow 160ms ease;
+}
+
+.mitos-tile:hover {
+  transform: translateY(-2px);
+  filter: brightness(0.98);
+}
+
+.mitos-tile:active {
+  transform: scale(0.975);
+}
+
+html.theme-high-contrast .mitos-tile {
+  border: 2px solid var(--border-hairline);
+}
+
+html.theme-high-contrast .dock-tab-active {
+  color: #000000 !important;
+}
+
+@keyframes mitos-flash-pulse {
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  55% {
+    opacity: 0.35;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.mitos-screen-flash-overlay {
+  animation: mitos-flash-pulse 1.2s ease-in-out forwards;
+}
+
+html.reduce-motion .mitos-screen-flash-overlay {
+  animation: none !important;
+  opacity: 0.85;
+}
+
+/* Color Vision Deficiency (Αχρωματοψία / CVD) Safe Palette — Okabe-Ito Blue / Orange / Gold */
+html.cvd-safe {
+  --accent-primary: #005a9c;
+  --accent-primary-hover: #004478;
+  --accent-soft: #dceefb;
+  --accent-text: #ffffff;
+  --brand-ink: #003b6b;
+
+  --action-indigo: #005a9c;
+  --action-indigo-text: #ffffff;
+  --action-sage: #b84a00;
+  --action-sage-text: #ffffff;
+
+  /* Distinct luminance & hue pairs safe for Protanopia, Deuteranopia & Tritanopia */
+  --tile-guide-bg: #dbeeff;
+  --tile-guide-icon: #005a9c;
+  --tile-guide-sub: #004478;
+
+  --tile-lost-bg: #fff2cc;
+  --tile-lost-icon: #8a5600;
+  --tile-lost-sub: #6b4200;
+
+  --tile-study-bg: #e6f4f8;
+  --tile-study-icon: #006680;
+  --tile-study-sub: #004e64;
+
+  --tile-todo-bg: #fde4d2;
+  --tile-todo-icon: #b84a00;
+  --tile-todo-sub: #8f3800;
+
+  --border-hairline: #94a3b8;
+  --border-strong: #334155;
+
+  --highlight-bg: #ffe066;
+  --highlight-text: #111827;
+
+  --status-ok: #005a9c;
+  --status-ok-bg: #dbeeff;
+  --status-warn: #8f3800;
+  --status-warn-bg: #fde4d2;
+  --status-alert: #9a2a00;
+  --status-alert-bg: #ffedd5;
+}
+
+html.dark.cvd-safe {
+  --accent-primary: #56b4e9;
+  --accent-primary-hover: #7cc7f0;
+  --accent-soft: #10324a;
+  --accent-text: #06131f;
+  --brand-ink: #e0f2fe;
+
+  --action-indigo: #56b4e9;
+  --action-indigo-text: #06131f;
+  --action-sage: #f0a202;
+  --action-sage-text: #1a1200;
+
+  --tile-guide-bg: #0f2c42;
+  --tile-guide-icon: #7cc7f0;
+  --tile-guide-sub: #bae6fd;
+
+  --tile-lost-bg: #3b2d0b;
+  --tile-lost-icon: #f7c948;
+  --tile-lost-sub: #fde68a;
+
+  --tile-study-bg: #11303a;
+  --tile-study-icon: #7dd3fc;
+  --tile-study-sub: #cffafe;
+
+  --tile-todo-bg: #45210c;
+  --tile-todo-icon: #fdba74;
+  --tile-todo-sub: #fed7aa;
+
+  --border-hairline: #64748b;
+  --border-strong: #cbd5e1;
+
+  --status-ok: #7cc7f0;
+  --status-ok-bg: #0f2c42;
+  --status-warn: #f7c948;
+  --status-warn-bg: #3b2d0b;
+  --status-alert: #fdba74;
+  --status-alert-bg: #45210c;
+}
+
+/* Never rely on color alone: crisp distinct outlines & active markers in CVD mode */
+html.cvd-safe .mitos-tile {
+  border: 2px solid var(--border-strong);
+}
+
+html.cvd-safe [aria-pressed="true"],
+html.cvd-safe [aria-selected="true"],
+html.cvd-safe [aria-current="page"] {
+  box-shadow: inset 0 0 0 2px var(--accent-primary);
+  text-decoration-thickness: 2px;
+}
+
+

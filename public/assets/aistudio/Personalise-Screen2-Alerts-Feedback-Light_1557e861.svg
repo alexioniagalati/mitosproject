@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="393" height="852" viewBox="0 0 393 852" font-family="'Plus Jakarta Sans', system-ui, -apple-system, sans-serif">
+  <rect width="393" height="852" rx="44" fill="#F8F6F8"/>
+  <!-- Status Bar -->
+  <text x="32" y="30" font-size="13" font-weight="700" fill="#331565">9:41</text>
+  <rect x="145" y="13" width="103" height="24" rx="12" fill="#14111B"/>
+  <!-- Top Header -->
+  <circle cx="44" cy="70" r="20" fill="#D9C5DA"/>
+  <path d="M47 64l-6 6 6 6" stroke="#331565" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="349" cy="70" r="20" fill="#D9C5DA"/>
+  <circle cx="349" cy="70" r="5" stroke="#331565" stroke-width="2" fill="none"/>
+
+  
+          <rect x="168" y="59" width="57" height="22" rx="11" fill="#EFE9F4"/>
+          <text x="196.5" y="74" text-anchor="middle" font-size="11" font-weight="800" fill="#331565">2 / 2</text>
+          <text x="24" y="122" font-size="22" font-weight="800" fill="#331565">Εξατομίκευση Εμπειρίας</text>
+          <text x="24" y="142" font-size="12" font-weight="500" fill="#5E5470">2. Αλάρμ &amp; Feedback</text>
+
+          <text x="26" y="172" font-size="11" font-weight="800" fill="#5E5470">ΧΡΟΝΟΜΕΤΡΟ &amp; ΕΙΔΟΠΟΙΗΣΕΙΣ TASKS</text>
+          <rect x="24" y="182" width="345" height="100" rx="22" fill="#FFFFFF" stroke="#E2D9EC" stroke-width="1.2"/>
+          <text x="42" y="209" font-size="15" font-weight="800" fill="#231442">Χρονόμετρο &amp; Αλάρμ σε όλα τα Tasks</text>
+          <text x="42" y="228" font-size="11.5" font-weight="500" fill="#5E5470">Ενεργό σε όλα τα tasks — μπορείς να το κλείσεις όποτε θες.</text>
+          <rect x="42" y="240" width="309" height="32" rx="16" fill="#F2EEF6"/>
+          <rect x="46" y="243" width="150" height="26" rx="13" fill="#E3EDE0" stroke="#5A7A52" stroke-width="1.2"/>
+          <text x="121" y="260" text-anchor="middle" font-size="11" font-weight="800" fill="#2A4425">Χρονόμετρο + Αλάρμ Ενεργό</text>
+          <text x="272" y="260" text-anchor="middle" font-size="11" font-weight="800" fill="#5E5470">Χωρίς Αλάρμ</text>
+
+          <rect x="24" y="292" width="345" height="64" rx="22" fill="#FFFFFF" stroke="#E2D9EC" stroke-width="1.2"/>
+          <text x="42" y="319" font-size="14.5" font-weight="800" fill="#231442">1. Sound (Ήχος)</text>
+          <text x="42" y="338" font-size="11" font-weight="500" fill="#5E5470">Απαλός ήχος λήξης χρονομέτρου &amp; υπενθύμισης</text>
+          <rect x="308" y="312" width="44" height="24" rx="12" fill="#EFE9F4"/>
+          <circle cx="320" cy="324" r="9.5" fill="#FFFFFF"/>
+
+          <rect x="24" y="364" width="345" height="64" rx="22" fill="#E3EDE0" stroke="#5A7A52" stroke-width="1.2"/>
+          <text x="42" y="391" font-size="14.5" font-weight="800" fill="#231442">2. Screen Flash (Φως στην οθόνη)</text>
+          <text x="42" y="410" font-size="11" font-weight="500" fill="#5E5470">Ήπιος φωτισμός οθόνης όταν τελειώνει το task</text>
+          <rect x="308" y="384" width="44" height="24" rx="12" fill="#5A7A52"/>
+          <circle cx="340" cy="396" r="9.5" fill="#FFFFFF"/>
+
+          <rect x="24" y="436" width="345" height="64" rx="22" fill="#E3EDE0" stroke="#5A7A52" stroke-width="1.2"/>
+          <text x="42" y="463" font-size="14.5" font-weight="800" fill="#231442">3. Vibration (Δόνηση)</text>
+          <text x="42" y="482" font-size="11" font-weight="500" fill="#5E5470">Διακριτικός παλμός δόνησης για αλάρμ &amp; ειδοποιήσεις</text>
+          <rect x="308" y="456" width="44" height="24" rx="12" fill="#5A7A52"/>
+          <circle cx="340" cy="468" r="9.5" fill="#FFFFFF"/>
+
+          <text x="26" y="526" font-size="11" font-weight="800" fill="#5E5470">FEEDBACK ΧΡΗΣΤΗ</text>
+          <rect x="24" y="536" width="345" height="150" rx="22" fill="#FFFFFF" stroke="#E2D9EC" stroke-width="1.2"/>
+          <text x="42" y="562" font-size="15" font-weight="800" fill="#231442">Στείλε μας τη γνώμη σου</text>
+          <rect x="42" y="574" width="104" height="26" rx="13" fill="#E3EDE0" stroke="#5A7A52" stroke-width="1.2"/>
+          <text x="94" y="591" text-anchor="middle" font-size="11" font-weight="800" fill="#2A4425">Ήρεμο / Καλό</text>
+          <rect x="152" y="574" width="100" height="26" rx="13" fill="#F2EEF6"/>
+          <text x="202" y="591" text-anchor="middle" font-size="11" font-weight="800" fill="#331565">Θέλει βελτίωση</text>
+          <rect x="42" y="610" width="309" height="62" rx="16" fill="#F2EEF6"/>
+          <text x="56" y="634" font-size="11.5" font-weight="500" fill="#5E5470">Γράψε το feedback σου εδώ (π.χ. μέγεθος γραμμά</text>
+
+          <rect x="24" y="700" width="345" height="48" rx="24" fill="#331565"/>
+          <text x="196.5" y="729" text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF">Ολοκλήρωση Ρυθμίσεων</text>
+
+          <rect x="24" y="762" width="345" height="52" rx="26" fill="#D9C5DA"/>
+          <rect x="256" y="768" width="107" height="40" rx="20" fill="#F8F6F8"/>
+        
+
+  <!-- Home Indicator -->
+  <rect x="130" y="836" width="133" height="5" rx="2.5" fill="#331565" fill-opacity="0.25"/>
+</svg>

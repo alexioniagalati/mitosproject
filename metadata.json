@@ -1,0 +1,11 @@
+{
+  "name": "Βήμα — AI Accessibility Companion",
+  "description": "Εξατομικευμένος πολυτροπικός σύντροφος προσβασιμότητας με τεχνητή νοημοσύνη για διαχείριση γνωστικής υπερφόρτωσης, υποστήριξη εκτελεστικής λειτουργίας και διαδραστικό AI Desktop Buddy.",
+  "requestFramePermissions": [
+    "microphone",
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="393" height="852" viewBox="0 0 393 852" font-family="'Plus Jakarta Sans', system-ui, -apple-system, sans-serif">
+  <rect width="393" height="852" rx="44" fill="#F8F6F8"/>
+  <!-- Status Bar -->
+  <text x="32" y="30" font-size="13" font-weight="700" fill="#331565">9:41</text>
+  <rect x="145" y="13" width="103" height="24" rx="12" fill="#14111B"/>
+  <!-- Top Header -->
+  <circle cx="44" cy="70" r="20" fill="#D9C5DA"/>
+  <path d="M47 64l-6 6 6 6" stroke="#331565" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="349" cy="70" r="20" fill="#D9C5DA"/>
+  <circle cx="349" cy="70" r="5" stroke="#331565" stroke-width="2" fill="none"/>
+
+  
+          <rect x="136" y="106" width="121" height="22" rx="11" fill="#EFE9F4"/>
+          <text x="196.5" y="121" text-anchor="middle" font-size="11" font-weight="800" fill="#331565">Ερώτηση 1 από 6</text>
+          <rect x="24" y="138" width="53" height="6" rx="3" fill="#5A7A52"/><rect x="82.5" y="138" width="53" height="6" rx="3" fill="#EFE9F4"/><rect x="141" y="138" width="53" height="6" rx="3" fill="#EFE9F4"/><rect x="199.5" y="138" width="53" height="6" rx="3" fill="#EFE9F4"/><rect x="258" y="138" width="53" height="6" rx="3" fill="#EFE9F4"/><rect x="316.5" y="138" width="53" height="6" rx="3" fill="#EFE9F4"/>
+
+          <rect x="24" y="176" width="345" height="390" rx="22" fill="#FFFFFF" stroke="#E2D9EC" stroke-width="1.2"/>
+          <rect x="44" y="198" width="164" height="26" rx="13" fill="#E3EDE0" stroke="#5A7A52" stroke-width="1.2"/>
+          <text x="126" y="215" text-anchor="middle" font-size="11.5" font-weight="800" fill="#2A4425">1. Διάβασμα &amp; κείμενα</text>
+
+          <text x="44" y="254" font-size="18" font-weight="800" fill="#231442">«Τι σε κουράζει ή σε δυσκολεύει</text><text x="44" y="280" font-size="18" font-weight="800" fill="#231442">περισσότερο όταν ανοίγεις ένα</text><text x="44" y="306" font-size="18" font-weight="800" fill="#231442">μεγάλο κείμενο στην οθόνη;»</text>
+
+          <rect x="44" y="388" width="305" height="116" rx="20" fill="#F2EEF6" stroke="#E2D9EC" stroke-width="1.2"/>
+          <text x="60" y="418" font-size="14" font-weight="500" fill="#5E5470">Γράψε την απάντησή σου εδώ...</text>
+
+          <rect x="24" y="654" width="345" height="52" rx="26" fill="#331565"/>
+          <text x="196.5" y="685" text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF">Αποθήκευση &amp; Επόμενη</text>
+
+          <rect x="24" y="718" width="345" height="46" rx="23" fill="#EFE9F4" stroke="#E2D9EC" stroke-width="1.2"/>
+          <text x="196.5" y="746" text-anchor="middle" font-size="14" font-weight="700" fill="#331565">Παράλειψη αυτής της ερώτησης</text>
+
+          <text x="196.5" y="790" text-anchor="middle" font-size="12" font-weight="700" fill="#5E5470">Συνέχεια άλλη στιγμή · Αποθήκευση προόδου</text>
+        
+
+  <!-- Home Indicator -->
+  <rect x="130" y="836" width="133" height="5" rx="2.5" fill="#331565" fill-opacity="0.25"/>
+</svg>
