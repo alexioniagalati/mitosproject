@@ -11,8 +11,8 @@
   --border-strong: #d4b9d1;
 
   --text-primary: #2d233c;
-  --text-secondary: #5c516b;
-  --text-muted: #766a87;
+  --text-secondary: #433952;
+  --text-muted: #524763;
 
   --brand-ink: #3a0b6d;
   --accent-primary: #3d1c6e;
@@ -22,39 +22,39 @@
 
   --action-indigo: #465097;
   --action-indigo-text: #ffffff;
-  --action-sage: #4e6e47;
+  --action-sage: #385932;
   --action-sage-text: #ffffff;
 
   --icon-circle-bg: #d4b9d1;
-  --icon-circle-fg: #573b54;
+  --icon-circle-fg: #3a1e38;
   --dock-bg: #d9c3d8;
   --dock-pill: #efe3ef;
   --dock-ink: #3d1c6e;
 
-  /* 4 Signature Pastel Tiles (Light) */
+  /* 4 Signature Pastel Tiles (Light — WCAG AA >= 4.5:1 sub-text contrast) */
   --tile-guide-bg: #e4eedc;
-  --tile-guide-icon: #648570;
-  --tile-guide-sub: #4e6e47;
+  --tile-guide-icon: #3c6048;
+  --tile-guide-sub: #2f4d29;
 
   --tile-lost-bg: #eae2f2;
-  --tile-lost-icon: #8b76a4;
-  --tile-lost-sub: #765c99;
+  --tile-lost-icon: #5c4282;
+  --tile-lost-sub: #4d3373;
 
   --tile-study-bg: #deeaf3;
-  --tile-study-icon: #6a8aa9;
-  --tile-study-sub: #5a7994;
+  --tile-study-icon: #335c7d;
+  --tile-study-sub: #264c6b;
 
   --tile-todo-bg: #f7e8db;
-  --tile-todo-icon: #9a8068;
-  --tile-todo-sub: #8f6b4e;
+  --tile-todo-icon: #7a4e28;
+  --tile-todo-sub: #6e431f;
 
-  --tile-label: #434343;
+  --tile-label: #2d233c;
 
   --highlight-bg: #fef3c7;
   --highlight-text: #5b3207;
-  --status-ok: #4e6e47;
+  --status-ok: #2f4d29;
   --status-ok-bg: #e6efe0;
-  --status-warn: #9a6324;
+  --status-warn: #734210;
   --status-warn-bg: #f6e8dc;
   --status-alert: #b91c1c;
   --status-alert-bg: #fef2f2;
@@ -76,8 +76,8 @@ html.theme-calm {
   --border-hairline: #cfd8ce;
   --border-strong: #b4c2b5;
   --text-primary: #1f2a24;
-  --text-secondary: #435249;
-  --text-muted: #5d6e64;
+  --text-secondary: #2e3d34;
+  --text-muted: #3d4e44;
   --brand-ink: #2b4c3f;
   --accent-primary: #305749;
   --accent-primary-hover: #234337;
@@ -100,12 +100,12 @@ html.dark {
   --border-strong: #573b56;
 
   --text-primary: #edf3e8;
-  --text-secondary: #cfc5dc;
-  --text-muted: #a698ba;
+  --text-secondary: #ddd5e8;
+  --text-muted: #c2b5d4;
 
   --brand-ink: #edf3e8;
-  --accent-primary: #7e597c;
-  --accent-primary-hover: #966d94;
+  --accent-primary: #7a4f7b;
+  --accent-primary-hover: #916492;
   --accent-soft: #3d354e;
   --accent-text: #ffffff;
 
@@ -298,31 +298,26 @@ html.theme-high-contrast .dock-tab-active {
   color: #000000 !important;
 }
 
-@keyframes mitos-flash-pulse {
+/* Photosensitivity-safe, non-flashing gentle visual notice (WCAG 2.3.1 compliant) */
+@keyframes mitos-gentle-notice-in {
   0% {
     opacity: 0;
-  }
-  20% {
-    opacity: 1;
-  }
-  55% {
-    opacity: 0.35;
-  }
-  80% {
-    opacity: 0.9;
+    transform: translateY(-6px);
   }
   100% {
-    opacity: 0;
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
-.mitos-screen-flash-overlay {
-  animation: mitos-flash-pulse 1.2s ease-in-out forwards;
+.mitos-gentle-visual-notice {
+  animation: mitos-gentle-notice-in 240ms ease-out forwards;
 }
 
-html.reduce-motion .mitos-screen-flash-overlay {
+html.reduce-motion .mitos-gentle-visual-notice {
   animation: none !important;
-  opacity: 0.85;
+  opacity: 1;
+  transform: none;
 }
 
 /* Color Vision Deficiency (Αχρωματοψία / CVD) Safe Palette — Okabe-Ito Blue / Orange / Gold */

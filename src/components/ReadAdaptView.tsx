@@ -19,7 +19,13 @@ import type {
 } from '../types/accessibility';
 import { fileToEncodedMedia, urlToEncodedImage, type EncodedMedia } from '../utils/mediaHelpers';
 import { createAdaptiveCardsApi, simplifyCardApi } from '../utils/apiClient';
+import {
+  notifyStudyCardAction,
+  notifyStudyCompleted,
+} from '../utils/hfaClient';
 import { ReadAloudButton } from './ReadAloudButton';
+import { FocusTimerPanel } from './FocusTimerPanel';
+import { AacPictogram } from './AacPictogram';
 
 const DEMO_NOTES_IMAGE = '/src/assets/images/demo_academic_notes_1795857333591.jpg';
 
@@ -30,6 +36,7 @@ type StudyMode = 'explain' | 'cards' | 'solve';
 
 interface ReadAdaptViewProps {
   profile: AccessibilityProfile;
+  onTriggerScreenFlash?: () => void;
   onBackHome: () => void;
 }
 
@@ -92,7 +99,7 @@ const MODE_META: Record<
   },
 };
 
-export function ReadAdaptView({ profile }: ReadAdaptViewProps) {
+export function ReadAdaptView({ profile, onTriggerScreenFlash }: ReadAdaptViewProps) {
   const [selectedMode, setSelectedMode] = useState<StudyMode | null>(null);
   const [inputText, setInputText] = useState('');
   const [media, setMedia] = useState<EncodedMedia | null>(null);
@@ -166,6 +173,9 @@ export function ReadAdaptView({ profile }: ReadAdaptViewProps) {
 
   const handleAdaptCurrentCard = async (mode: 'simpler' | 'example' | 'deeper') => {
     if (!currentCard) return;
+    if (mode === 'simpler' || mode === 'example') {
+      notifyStudyCardAction(mode);
+    }
     setAdaptingMode(mode);
     setError(null);
     try {
@@ -243,6 +253,11 @@ export function ReadAdaptView({ profile }: ReadAdaptViewProps) {
           </button>
         ) : null}
       </div>
+
+      <FocusTimerPanel
+        profile={profile}
+        onTriggerScreenFlash={onTriggerScreenFlash}
+      />
 
       {/* Stage 1: Clean 3-Button Menu ONLY (no input box) */}
       {!deck && !selectedMode && (
@@ -470,12 +485,26 @@ export function ReadAdaptView({ profile }: ReadAdaptViewProps) {
               borderColor: 'var(--border-hairline)',
             }}
           >
-            <h2
-              className="text-2xl font-extrabold leading-snug font-display"
-              style={{ color: 'var(--brand-ink)' }}
-            >
-              {currentCard.heading}
-            </h2>
+            <div className="flex items-start gap-4">
+              {(profile.aacSymbolSet || 'arasaac') !== 'off' && (
+                <AacPictogram
+                  text={`${currentCard.heading} ${(currentCard.keyConcepts || []).join(' ')}`}
+                  symbolSet={profile.aacSymbolSet || 'arasaac'}
+                  theme={profile.visualTheme}
+                  localOnlyMode={profile.localOnlyMode}
+                  fallbackSlug="read"
+                  fallbackQuery="διαβάζω"
+                  size="md"
+                  showLabel
+                />
+              )}
+              <h2
+                className="text-2xl font-extrabold leading-snug font-display flex-1"
+                style={{ color: 'var(--brand-ink)' }}
+              >
+                {currentCard.heading}
+              </h2>
+            </div>
 
             <p className="text-base sm:text-lg leading-relaxed">
               {highlightKeywords(
@@ -667,7 +696,11 @@ export function ReadAdaptView({ profile }: ReadAdaptViewProps) {
             <button
               type="button"
               onClick={() => {
-                setCardIndex((i) => Math.min(cards.length - 1, i + 1));
+                const nextIndex = Math.min(cards.length - 1, cardIndex + 1);
+                if (nextIndex === cards.length - 1 && cardIndex < cards.length - 1) {
+                  notifyStudyCompleted();
+                }
+                setCardIndex(nextIndex);
                 setShowOriginal(false);
               }}
               disabled={cardIndex >= cards.length - 1}

@@ -3,8 +3,10 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import { setupMitosHfa } from './server/hfaIntegration.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,6 +26,7 @@ interface ProfileInput {
   colorBlindSupport?: boolean;
   simplifiedInterface?: boolean;
   easyReading?: boolean;
+  userContext?: string;
   surveyConsent?: boolean;
   surveyAnswers?: Record<string, string>;
 }
@@ -52,71 +55,124 @@ function isModelNotFoundError(err: unknown): boolean {
 function buildAdaptiveEngineDirectives(profile?: ProfileInput): string {
   const p = profile || {};
   const directives: string[] = [
-    'Είσαι ο Adaptive Accessibility Engine της εφαρμογής «mitos.», ένας ήρεμος, σεβαστικός σύντροφος γνωστικής και ψηφιακής προσβασιμότητας.',
-    'Απάντα ΠΑΝΤΑ στα Ελληνικά (εκτός αν ο χρήστης ζητήσει ρητά άλλη γλώσσα).',
-    'Μην κάνεις ποτέ ιατρικές διαγνώσεις, μην αναφέρεις στερεότυπα αναπηρίας και μην είσαι πατερναλιστικός. Μίλα με καθαρό, ισότιμο, πρακτικό και ήρεμο τόνο.',
+    'Είσαι ο σύντροφος προσβασιμότητας «mitos.». Απάντα ΠΑΝΤΑ στα Ελληνικά, με ήρεμο, ισότιμο και πρακτικό τόνο. Ποτέ ιατρικές διαγνώσεις ή στερεότυπα.',
   ];
 
   if (Array.isArray(p.difficulties) && p.difficulties.length > 0) {
     const diffLabels: Record<string, string> = {
-      vision: 'Όραση (καθαρή λεκτική περιγραφή, χωρίς εξάρτηση μόνο από οπτικές ενδείξεις)',
-      hearing: 'Ακοή (πλήρης γραπτή σαφήνεια χωρίς εξάρτηση από ήχο)',
-      motor: 'Κίνηση (σύντομες, ακριβείς ενέργειες με ελάχιστα βήματα/κλικ)',
-      focus: 'Δυνατότητα εστίασης και κατανόησης (μία ιδέα/ενέργεια τη φορά, χωρίς υπερφόρτωση)',
+      vision: 'Όραση (σαφείς λεκτικές περιγραφές)',
+      hearing: 'Ακοή (πλήρης γραπτή σαφήνεια)',
+      motor: 'Κίνηση (ελάχιστα βήματα/κλικ)',
+      focus: 'Εστίαση (μία ιδέα τη φορά)',
     };
-    const activeLabels = p.difficulties
-      .map((d) => diffLabels[d])
-      .filter(Boolean);
+    const activeLabels = p.difficulties.map((d) => diffLabels[d]).filter(Boolean);
     if (activeLabels.length > 0) {
-      directives.push(`Επιλεγμένες περιοχές υποστήριξης χρήστη: ${activeLabels.join(' · ')}.`);
+      directives.push(`Υποστήριξη: ${activeLabels.join(' · ')}.`);
     }
   }
 
   if (p.languageLevel === 'very-simple' || p.easyReading) {
-    directives.push('Χρησιμοποίησε πολύ σύντομες, ευανάγνωστες προτάσεις (έως 12-14 λέξεις), απλό καθημερινό λεξιλόγιο και μία μόνο ιδέα ανά πρόταση.');
+    directives.push('Πολύ σύντομες προτάσεις (≤13 λέξεις), απλό λεξιλόγιο, 1 ιδέα ανά πρόταση.');
   } else if (p.languageLevel === 'clear') {
-    directives.push('Χρησιμοποίησε καθαρή, άμεση και ευανάγνωστη διατύπωση χωρίς περιττές περιφράσεις.');
+    directives.push('Καθαρή, άμεση διατύπωση χωρίς περιφράσεις.');
   }
 
   if (p.avoidDoubleNegatives !== false) {
-    directives.push('Απόφυγε εντελώς τις διπλές αρνήσεις (π.χ. αντί «δεν είναι απίθανο», γράψε «είναι πιθανό»).');
+    directives.push('Χωρίς διπλές αρνήσεις.');
   }
 
   if (p.literalLanguage) {
-    directives.push('Χρησιμοποίησε αυστηρά κυριολεκτική γλώσσα, χωρίς μεταφορές, σαρκασμό ή ασαφείς ιδιωματισμούς.');
+    directives.push('Αυστηρά κυριολεκτική γλώσσα, χωρίς μεταφορές ή ιδιωματισμούς.');
   }
 
   if (p.stepGranularity === 'micro') {
-    directives.push('Κάθε βήμα πρέπει να είναι μικροσκοπικό (1-2 λεπτά, μία πολύ συγκεκριμένη φυσική ή ψηφιακή κίνηση).');
+    directives.push('Μικροσκοπικά βήματα (1-2 λεπτά, 1 κίνηση).');
   } else if (p.stepGranularity === 'small') {
-    directives.push('Κάθε βήμα πρέπει να είναι μικρό, άμεσα εφαρμόσιμο (3-6 λεπτά) και σαφές.');
+    directives.push('Μικρά, σαφή βήματα (3-6 λεπτά).');
   }
 
   if (p.colorBlindSupport) {
-    directives.push('Όταν αναφέρεσαι σε οπτικά στοιχεία, μην βασίζεσαι ποτέ μόνο στο χρώμα· συνδύαζε πάντα όνομα χρώματος με θέση, σχήμα ή κείμενο.');
+    directives.push('Αχρωματοψία: συνδύαζε πάντα χρώμα με θέση, σχήμα ή κείμενο.');
   }
 
   if (p.includeExamples !== false) {
-    directives.push('Όπου βοηθά την κατανόηση, δώσε ένα σύντομο, πρακτικό και ρεαλιστικό παράδειγμα.');
+    directives.push('Δώσε σύντομο πρακτικό παράδειγμα όπου βοηθά.');
+  }
+
+  if (typeof p.userContext === 'string' && p.userContext.trim().length > 0) {
+    directives.push(`Πλαίσιο χρήστη: «${p.userContext.trim().slice(0, 240)}». Προσάρμοσε παραδείγματα/υπενθυμίσεις.`);
   }
 
   if (p.surveyConsent && p.surveyAnswers && typeof p.surveyAnswers === 'object') {
     const entries = Object.entries(p.surveyAnswers)
       .filter(([, val]) => typeof val === 'string' && val.trim().length > 0)
-      .map(([k, val]) => `${k}: ${val.trim().slice(0, 220)}`);
+      .map(([k, val]) => `${k}: ${val.trim().slice(0, 180)}`);
     if (entries.length > 0) {
-      directives.push(
-        `Προσωπικές προτιμήσεις χρήστη (με συγκατάθεση εξατομίκευσης):\n${entries.join('\n')}`
-      );
+      directives.push(`Προτιμήσεις:\n${entries.join('\n')}`);
     }
   }
 
   return directives.join('\n');
 }
 
+// Ephemeral RAM-only LRU cache for idempotent AI responses (30-min TTL, never persisted to disk)
+const SERVER_AI_CACHE_LIMIT = 120;
+const SERVER_AI_CACHE_TTL_MS = 30 * 60 * 1000;
+const serverAiResponseCache = new Map<string, { ts: number; data: unknown }>();
+
+function hashBase64Fingerprint(b64?: string, mime?: string): string {
+  if (!b64) return '';
+  const sample = `${mime || ''}|${b64.length}|${b64.slice(0, 256)}|${b64.slice(-256)}`;
+  return crypto.createHash('sha256').update(sample).digest('hex').slice(0, 20);
+}
+
+function normalizeProfileForCache(p?: ProfileInput): Record<string, unknown> | null {
+  if (!p) return null;
+  return {
+    d: p.difficulties || [],
+    sg: p.stepGranularity || '',
+    ll: p.languageLevel || '',
+    dn: p.avoidDoubleNegatives !== false,
+    lit: Boolean(p.literalLanguage),
+    ex: p.includeExamples !== false,
+    gl: p.includeGlossary !== false,
+    cb: Boolean(p.colorBlindSupport),
+    er: Boolean(p.easyReading),
+    uc: (p.userContext || '').trim().toLowerCase(),
+    sa: p.surveyConsent ? p.surveyAnswers || null : null,
+  };
+}
+
+function buildServerCacheKey(route: string, keyPayload: unknown): string {
+  const hash = crypto.createHash('sha256').update(JSON.stringify(keyPayload)).digest('hex').slice(0, 28);
+  return `${route}:${hash}`;
+}
+
+function getServerCached<T>(key: string): T | null {
+  const entry = serverAiResponseCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > SERVER_AI_CACHE_TTL_MS) {
+    serverAiResponseCache.delete(key);
+    return null;
+  }
+  serverAiResponseCache.delete(key);
+  serverAiResponseCache.set(key, entry);
+  return entry.data as T;
+}
+
+function setServerCached(key: string, data: unknown): void {
+  if (serverAiResponseCache.has(key)) {
+    serverAiResponseCache.delete(key);
+  }
+  while (serverAiResponseCache.size >= SERVER_AI_CACHE_LIMIT) {
+    const oldest = serverAiResponseCache.keys().next().value;
+    if (!oldest) break;
+    serverAiResponseCache.delete(oldest);
+  }
+  serverAiResponseCache.set(key, { ts: Date.now(), data });
+}
+
 const MODEL_FALLBACK_CHAIN = [
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-flash',
   'gemini-3.1-flash-lite',
   'gemini-4-hydrogen',
 ] as const;
@@ -209,19 +265,71 @@ function safeParseJson<T>(raw: string | undefined, fallbackError: string): T {
   return JSON.parse(cleaned) as T;
 }
 
+const GEMINI_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+]);
+
+const GEMINI_DOCUMENT_MIMES = new Set([...GEMINI_IMAGE_MIMES, 'application/pdf']);
+
+function validateGeminiInlineMedia(
+  base64: string | undefined,
+  mimeType: string | undefined,
+  allowPdf: boolean
+): { ok: true; mimeType: string } | { ok: false; error: string } {
+  if (!base64) return { ok: true, mimeType: 'image/jpeg' };
+  const cleanB64 = base64.trim();
+  if (cleanB64.length < 16) {
+    return {
+      ok: false,
+      error: 'Το αρχείο που στάλθηκε είναι κενό ή κατεστραμμένο. Δοκίμασε ξανά με έγκυρη εικόνα.',
+    };
+  }
+  const normalizedMime = (mimeType || 'image/jpeg').trim().toLowerCase();
+  if (normalizedMime === 'image/svg+xml') {
+    return {
+      ok: false,
+      error:
+        'Τα διανυσματικά αρχεία .svg δεν υποστηρίζονται απευθείας από το AI. Μετέτρεψέ τα σε PNG/JPG ή ανέβασέ τα στην ενότητα «Δικά μου σύμβολα (SVG)» στην Εξατομίκευση.',
+    };
+  }
+  const allowlist = allowPdf ? GEMINI_DOCUMENT_MIMES : GEMINI_IMAGE_MIMES;
+  if (!allowlist.has(normalizedMime)) {
+    return {
+      ok: false,
+      error: allowPdf
+        ? 'Μη υποστηριζόμενος τύπος αρχείου. Επιτρέπονται εικόνες (PNG, JPG, WEBP) ή PDF.'
+        : 'Μη υποστηριζόμενη μορφή εικόνας. Επιτρέπονται PNG, JPG ή WEBP.',
+    };
+  }
+  return { ok: true, mimeType: normalizedMime };
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '25mb' }));
 
+  const hfa = setupMitosHfa(app);
+
   // Health check
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ status: 'ok', privacyMode: 'local-first-ephemeral' });
+    res.json({
+      status: 'ok',
+      privacyMode: 'local-first-ephemeral',
+      hfaSafe: {
+        store: hfa.storeKind,
+        automaticActivation: false,
+      },
+    });
   });
 
   // ---------------------------------------------------------------------------
   // MODE 1: "Δεν ξέρω από πού να ξεκινήσω" (Multimodal Task Decomposition)
   // ---------------------------------------------------------------------------
-  app.post('/api/start-task', async (req: Request, res: Response) => {
+  app.post('/api/start-task', hfa.middleware.startTask, async (req: Request, res: Response) => {
     try {
       const { description, imageBase64, imageMimeType, energyLevel, profile } = req.body as {
         description?: string;
@@ -237,12 +345,27 @@ async function startServer() {
         });
       }
 
+      const cacheKey = buildServerCacheKey('start-task', {
+        d: (description || '').trim(),
+        img: hashBase64Fingerprint(imageBase64, imageMimeType),
+        e: energyLevel || 'medium',
+        p: normalizeProfileForCache(profile),
+      });
+      const cached = getServerCached(cacheKey);
+      if (cached) {
+        return res.json(cached);
+      }
+
       const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
 
       if (imageBase64) {
+        const mediaCheck = validateGeminiInlineMedia(imageBase64, imageMimeType, false);
+        if (!mediaCheck.ok) {
+          return res.status(400).json({ error: mediaCheck.error });
+        }
         parts.push({
           inlineData: {
-            mimeType: imageMimeType || 'image/jpeg',
+            mimeType: mediaCheck.mimeType,
             data: imageBase64,
           },
         });
@@ -320,6 +443,7 @@ ${energyNote}
       });
 
       const parsed = safeParseJson(response.text, 'Κενή απάντηση από την ανάλυση εργασίας.');
+      setServerCached(cacheKey, parsed);
       res.json(parsed);
     } catch (err) {
       handleApiError(res, err);
@@ -327,7 +451,7 @@ ${energyNote}
   });
 
   // Adaptive Task Granularity: break a single hard step into micro-steps
-  app.post('/api/break-down-step', async (req: Request, res: Response) => {
+  app.post('/api/break-down-step', hfa.middleware.breakDownStep, async (req: Request, res: Response) => {
     try {
       const { stepTitle, stepInstruction, context, profile } = req.body as {
         stepTitle?: string;
@@ -338,6 +462,17 @@ ${energyNote}
 
       if (!stepTitle && !stepInstruction) {
         return res.status(400).json({ error: 'Λείπει το βήμα προς διάσπαση.' });
+      }
+
+      const cacheKey = buildServerCacheKey('break-down-step', {
+        t: (stepTitle || '').trim(),
+        i: (stepInstruction || '').trim(),
+        c: (context || '').trim(),
+        p: normalizeProfileForCache(profile),
+      });
+      const cached = getServerCached(cacheKey);
+      if (cached) {
+        return res.json(cached);
       }
 
       const response = await generateContentWithFallback({
@@ -382,6 +517,7 @@ ${energyNote}
       });
 
       const parsed = safeParseJson(response.text, 'Κενή απάντηση κατά τη διάσπαση βήματος.');
+      setServerCached(cacheKey, parsed);
       res.json(parsed);
     } catch (err) {
       handleApiError(res, err);
@@ -391,7 +527,7 @@ ${energyNote}
   // ---------------------------------------------------------------------------
   // MODE 2: "Δεν μπορώ να το διαβάσω" (Adaptive Information Cards)
   // ---------------------------------------------------------------------------
-  app.post('/api/adaptive-cards', async (req: Request, res: Response) => {
+  app.post('/api/adaptive-cards', hfa.middleware.adaptiveCards, async (req: Request, res: Response) => {
     try {
       const { text, fileBase64, fileMimeType, studyMode, profile } = req.body as {
         text?: string;
@@ -407,12 +543,30 @@ ${energyNote}
         });
       }
 
+      const trimmedText = (text || '').trim();
+      const needsOcrExtraction = Boolean(fileBase64);
+
+      const cacheKey = buildServerCacheKey('adaptive-cards', {
+        t: trimmedText,
+        f: hashBase64Fingerprint(fileBase64, fileMimeType),
+        m: studyMode || 'cards',
+        p: normalizeProfileForCache(profile),
+      });
+      const cached = getServerCached(cacheKey);
+      if (cached) {
+        return res.json(cached);
+      }
+
       const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
 
       if (fileBase64) {
+        const mediaCheck = validateGeminiInlineMedia(fileBase64, fileMimeType, true);
+        if (!mediaCheck.ok) {
+          return res.status(400).json({ error: mediaCheck.error });
+        }
         parts.push({
           inlineData: {
-            mimeType: fileMimeType || 'image/jpeg',
+            mimeType: mediaCheck.mimeType,
             data: fileBase64,
           },
         });
@@ -420,23 +574,69 @@ ${energyNote}
 
       const studyModeDirective =
         studyMode === 'explain'
-          ? 'Επιλεγμένη λειτουργία: ΕΞΗΓΗΣΗ & ΑΠΛΟΠΟΙΗΣΗ. Εστίασε στην ξεκάθαρη, πολύ απλή κατανόηση κάθε βασικής ιδέας με καθημερινή γλώσσα και άμεσα παραδείγματα.'
+          ? 'Λειτουργία: ΕΞΗΓΗΣΗ & ΑΠΛΟΠΟΙΗΣΗ — απλή καθημερινή κατανόηση με άμεσα παραδείγματα.'
           : studyMode === 'solve'
-          ? 'Επιλεγμένη λειτουργία: ΕΠΙΛΥΣΗ ΒΗΜΑ-ΒΗΜΑ. Ανάλυσε την άσκηση, ερώτηση ή διαδικασία του υλικού σε καθαρά διαδοχικά βήματα επίλυσης (1 βήμα ανά κάρτα) με αιτιολόγηση.'
-          : 'Επιλεγμένη λειτουργία: ΚΑΡΤΕΣ ΑΝΑΓΝΩΣΗΣ. Οργάνωσε το υλικό σε εστιασμένες κάρτες μελέτης με μία βασική έννοια, bullet points και όρους ανά κάρτα.';
+          ? 'Λειτουργία: ΕΠΙΛΥΣΗ ΒΗΜΑ-ΒΗΜΑ — καθαρά διαδοχικά βήματα επίλυσης (1 βήμα/κάρτα) με αιτιολόγηση.'
+          : 'Λειτουργία: ΚΑΡΤΕΣ ΑΝΑΓΝΩΣΗΣ — 1 βασική έννοια, 2-3 bullets και όροι ανά κάρτα.';
 
       parts.push({
-        text: `Μετάτρεψε το παρακάτω περιεχόμενο σε 3 έως 7 διαδοχικές κάρτες πληροφορίας (Adaptive Information Cards), παρουσιάζοντας ΜΙΑ βασική έννοια ή βήμα ανά κάρτα.
+        text: `Μετάτρεψε το υλικό σε 3-7 διαδοχικές κάρτες (1 έννοια ανά κάρτα).
 ${studyModeDirective}
 Κανόνες:
-- Μην αλλοιώνεις το αρχικό νόημα· διατήρησε την επιστημονική/πληροφοριακή ακρίβεια σε πιο προσιτή μορφή.
-- Για κάθε κάρτα, συμπερίλαβε το αντίστοιχο πρωτότυπο απόσπασμα (originalExcerpt) ώστε ο χρήστης να μην χάνει πρόσβαση στο πρωτότυπο.
-- Εξήγαγε επίσης το πλήρες αρχικό κείμενο (originalExtractedText).
-- Περιόρισε τα bulletPoints σε 2-3 σύντομα σημεία ανά κάρτα.
-- ${profile?.includeExamples !== false ? 'Πρόσθεσε ένα καθαρό, οπτικό/καθημερινό παράδειγμα όπου ταιριάζει.' : 'Κράτησε την κάρτα λιτή χωρίς επιπλέον παραδείγματα.'}
-- ${profile?.includeGlossary !== false ? 'Εξήγησε 1-3 δυσνόητους όρους ανά κάρτα στο glossary.' : 'Πρόσθεσε glossary μόνο αν υπάρχει απολύτως αναγκαίος όρος.'}
-${text?.trim() ? `\nΚείμενο χρήστη:\n${text.trim()}` : '\nΔιάβασε με ακρίβεια το κείμενο από το συνημμένο αρχείο/εικόνα.'}`,
+- Διατήρησε πλήρη ακρίβεια νοήματος.
+- Σε κάθε κάρτα δώσε σύντομο originalExcerpt από το πρωτότυπο.${needsOcrExtraction ? '\n- Εξήγαγε το πλήρες κείμενο στο originalExtractedText.' : ''}
+- Έως 2-3 σύντομα bulletPoints ανά κάρτα.
+- ${profile?.includeExamples !== false ? 'Πρόσθεσε 1 σύντομο πρακτικό παράδειγμα όπου ταιριάζει.' : 'Χωρίς περιττά παραδείγματα.'}
+- ${profile?.includeGlossary !== false ? 'Εξήγησε 1-2 δυσνόητους όρους ανά κάρτα στο glossary.' : 'Glossary μόνο αν είναι απολύτως αναγκαίο.'}
+${trimmedText ? `\nΚείμενο:\n${trimmedText}` : '\nΔιάβασε με ακρίβεια το συνημμένο αρχείο/εικόνα.'}`,
       });
+
+      const responseProperties: Record<string, unknown> = {
+        documentTitle: { type: Type.STRING },
+        summaryLine: { type: Type.STRING, description: 'Περίληψη 1 πρότασης.' },
+        cards: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              id: { type: Type.STRING },
+              heading: { type: Type.STRING },
+              body: { type: Type.STRING },
+              bulletPoints: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              keyConcepts: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              example: { type: Type.STRING },
+              glossary: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    term: { type: Type.STRING },
+                    explanation: { type: Type.STRING },
+                  },
+                  required: ['term', 'explanation'],
+                },
+              },
+              originalExcerpt: { type: Type.STRING },
+            },
+            required: ['id', 'heading', 'body', 'keyConcepts', 'glossary', 'originalExcerpt'],
+          },
+        },
+      };
+
+      const requiredFields = ['documentTitle', 'summaryLine', 'cards'];
+      if (needsOcrExtraction) {
+        responseProperties.originalExtractedText = {
+          type: Type.STRING,
+          description: 'Εξαγόμενο κείμενο OCR από εικόνα/PDF.',
+        };
+        requiredFields.push('originalExtractedText');
+      }
 
       const response = await generateContentWithFallback({
         contents: { parts },
@@ -446,57 +646,20 @@ ${text?.trim() ? `\nΚείμενο χρήστη:\n${text.trim()}` : '\nΔιάβ�
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
-            properties: {
-              documentTitle: { type: Type.STRING },
-              summaryLine: { type: Type.STRING, description: 'Περίληψη μίας πρότασης για όλο το υλικό.' },
-              originalExtractedText: {
-                type: Type.STRING,
-                description: 'Το αρχικό κείμενο (ή το εξαγόμενο κείμενο OCR από την εικόνα/PDF).',
-              },
-              cards: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: { type: Type.STRING },
-                    heading: { type: Type.STRING, description: 'Καθαρός τίτλος μίας έννοιας.' },
-                    body: { type: Type.STRING, description: 'Σύντομη, προσαρμοσμένη εξήγηση.' },
-                    bulletPoints: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                    },
-                    keyConcepts: {
-                      type: Type.ARRAY,
-                      items: { type: Type.STRING },
-                      description: '2-4 λέξεις-κλειδιά που πρέπει να επισημανθούν.',
-                    },
-                    example: { type: Type.STRING },
-                    glossary: {
-                      type: Type.ARRAY,
-                      items: {
-                        type: Type.OBJECT,
-                        properties: {
-                          term: { type: Type.STRING },
-                          explanation: { type: Type.STRING },
-                        },
-                        required: ['term', 'explanation'],
-                      },
-                    },
-                    originalExcerpt: {
-                      type: Type.STRING,
-                      description: 'Το αντίστοιχο τμήμα από το πρωτότυπο κείμενο.',
-                    },
-                  },
-                  required: ['id', 'heading', 'body', 'keyConcepts', 'glossary', 'originalExcerpt'],
-                },
-              },
-            },
-            required: ['documentTitle', 'summaryLine', 'originalExtractedText', 'cards'],
+            properties: responseProperties,
+            required: requiredFields,
           },
         },
       });
 
-      const parsed = safeParseJson(response.text, 'Κενή απάντηση από τη δημιουργία καρτών.');
+      const parsed = safeParseJson<Record<string, unknown>>(
+        response.text,
+        'Κενή απάντηση από τη δημιουργία καρτών.'
+      );
+      if (!needsOcrExtraction && !parsed.originalExtractedText) {
+        parsed.originalExtractedText = trimmedText;
+      }
+      setServerCached(cacheKey, parsed);
       res.json(parsed);
     } catch (err) {
       handleApiError(res, err);
@@ -504,7 +667,7 @@ ${text?.trim() ? `\nΚείμενο χρήστη:\n${text.trim()}` : '\nΔιάβ�
   });
 
   // Simplify / Re-explain a specific card on demand
-  app.post('/api/simplify-card', async (req: Request, res: Response) => {
+  app.post('/api/simplify-card', hfa.middleware.simplifyCard, async (req: Request, res: Response) => {
     try {
       const { card, mode, profile } = req.body as {
         card?: { heading: string; body: string; originalExcerpt: string };
@@ -514,6 +677,18 @@ ${text?.trim() ? `\nΚείμενο χρήστη:\n${text.trim()}` : '\nΔιάβ�
 
       if (!card) {
         return res.status(400).json({ error: 'Λείπουν τα δεδομένα της κάρτας.' });
+      }
+
+      const cacheKey = buildServerCacheKey('simplify-card', {
+        h: card.heading,
+        b: card.body,
+        o: card.originalExcerpt,
+        m: mode || 'simpler',
+        p: normalizeProfileForCache(profile),
+      });
+      const cached = getServerCached(cacheKey);
+      if (cached) {
+        return res.json(cached);
       }
 
       const modePrompt =
@@ -563,6 +738,7 @@ ${text?.trim() ? `\nΚείμενο χρήστη:\n${text.trim()}` : '\nΔιάβ�
       });
 
       const parsed = safeParseJson(response.text, 'Κενή απάντηση κατά την προσαρμογή κάρτας.');
+      setServerCached(cacheKey, parsed);
       res.json(parsed);
     } catch (err) {
       handleApiError(res, err);
@@ -572,7 +748,7 @@ ${text?.trim() ? `\nΚείμενο χρήστη:\n${text.trim()}` : '\nΔιάβ�
   // ---------------------------------------------------------------------------
   // MODE 3: "Έχω χαθεί" (Cognitive Offloading & Single-Priority Planner)
   // ---------------------------------------------------------------------------
-  app.post('/api/prioritize', async (req: Request, res: Response) => {
+  app.post('/api/prioritize', hfa.middleware.prioritize, async (req: Request, res: Response) => {
     try {
       const { brainDump, energyLevel, availableMinutes, clarifications, completedTitles, skippedTitles, profile } =
         req.body as {
@@ -589,6 +765,20 @@ ${text?.trim() ? `\nΚείμενο χρήστη:\n${text.trim()}` : '\nΔιάβ�
         return res.status(400).json({
           error: 'Γράψε ή πες ελεύθερα όσα έχεις στο μυαλό σου για να τα οργανώσουμε μαζί.',
         });
+      }
+
+      const cacheKey = buildServerCacheKey('prioritize', {
+        bd: brainDump.trim(),
+        e: energyLevel || 'medium',
+        m: availableMinutes || 30,
+        cl: clarifications || [],
+        co: completedTitles || [],
+        sk: skippedTitles || [],
+        p: normalizeProfileForCache(profile),
+      });
+      const cached = getServerCached(cacheKey);
+      if (cached) {
+        return res.json(cached);
       }
 
       const energyMap = {
@@ -687,6 +877,283 @@ ${extraContext.join('\n')}
       });
 
       const parsed = safeParseJson(response.text, 'Κενή απάντηση από την προτεραιοποίηση.');
+      setServerCached(cacheKey, parsed);
+      res.json(parsed);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // MODE 3B: Weekly Schedule — Proactive AI Memory Prompts (Executive Function Support)
+  // ---------------------------------------------------------------------------
+  app.post('/api/weekly-schedule/memory-prompts', async (req: Request, res: Response) => {
+    try {
+      const { weeklyObligations, selectedDays, energyLevel, previousQuestions, profile } =
+        req.body as {
+          weeklyObligations?: string;
+          selectedDays?: string[];
+          energyLevel?: 'low' | 'medium' | 'high';
+          previousQuestions?: string[];
+          profile?: ProfileInput;
+        };
+
+      const daysList =
+        Array.isArray(selectedDays) && selectedDays.length > 0
+          ? selectedDays.join(', ')
+          : 'Δευτέρα, Τρίτη, Τετάρτη, Πέμπτη, Παρασκευή, Σάββατο, Κυριακή';
+
+      const userRole = (profile?.userContext || '').trim();
+      const obligationsText = (weeklyObligations || '').trim();
+
+      const cacheKey = buildServerCacheKey('weekly-memory-prompts', {
+        ob: obligationsText,
+        days: daysList,
+        e: energyLevel || 'medium',
+        prev: previousQuestions || [],
+        p: normalizeProfileForCache(profile),
+      });
+      const cached = getServerCached(cacheKey);
+      if (cached) {
+        return res.json(cached);
+      }
+
+      const prevBlock =
+        Array.isArray(previousQuestions) && previousQuestions.length > 0
+          ? `\nΕρωτήσεις που έχουν ήδη γίνει (ΜΗΝ τις επαναλάβεις, πρότεινε διαφορετικά πράγματα):\n- ${previousQuestions.join('\n- ')}`
+          : '';
+
+      const response = await generateContentWithFallback({
+        contents: `Ο χρήστης ετοιμάζει το εβδομαδιαίο του πρόγραμμα για τις ημέρες: ${daysList}.
+Επίπεδο ενέργειας: ${energyLevel || 'medium'}.
+Προφίλ / Ιδιότητα / Σπουδές χρήστη: ${userRole ? `«${userRole}»` : 'Δεν δηλώθηκε συγκεκριμένη ιδιότητα ακόμα'}.
+Όσα έχει ήδη γράψει ο χρήστης ότι έχει αυτή την εβδομάδα:
+${obligationsText ? `«${obligationsText}»` : '(Δεν έχει γράψει ακόμα τίποτα — ίσως δυσκολεύεται να θυμηθεί από πού να ξεκινήσει.)'}
+${prevBlock}
+
+Ρόλος σου:
+Άτομα με επιτελικές δυσκολίες ή χαμηλό attention span συχνά ξεχνούν σημαντικές επαναλαμβανόμενες ή «αυτονόητες» υποχρεώσεις όταν τους ζητείται να φτιάξουν εβδομαδιαίο πρόγραμμα.
+Κάνε ΑΥΤΟΒΟΥΛΩΣ 4 σύντομες, φιλικές, σχετικά γενικές αλλά προσαρμοσμένες στο προφίλ του χρήστη ερωτήσεις υπενθύμισης («μήπως σου διέφυγε...;») ώστε να κινητοποιήσεις τη μνήμη του ΧΩΡΙΣ άγχος ή κριτική.
+
+Κανόνες:
+1. Αν το προφίλ αναφέρει συγκεκριμένες σπουδές/έτος/δουλειά (π.χ. «Φοιτητής στο Χημικό, 1ο έτος»), κάνε 2–3 πολύ ρεαλιστικές ερωτήσεις για τυπικά μαθήματα, εργαστήρια, ασκήσεις ή προθεσμίες αυτού του προφίλ (π.χ. «Μήπως χρειάζεται να διαβάσεις Μαθηματικά 1 ή Γενική Χημεία;», «Υπάρχει κάποιο υποχρεωτικό εργαστήριο ή αναφορά αυτή την εβδομάδα;», «Μήπως έχεις κάποια παράδοση/ανακοίνωση στο e-class;») + 1–2 γενικές ερωτήσεις καθημερινότητας (π.χ. ψώνια/φαγητό, λογαριασμοί/ραντεβού, ξεκούραση).
+2. Αν δεν έχει δηλωθεί συγκεκριμένο προφίλ, κάνε 4 έξυπνες, γενικές ερωτήσεις που πιάνουν τα βασικά σημεία που συχνά ξεχνάμε (διάβασμα/δουλειά/προθεσμίες, εκκρεμή email ή τηλέφωνα, ψώνια/σπίτι/ραντεβού, φροντίδα εαυτού/ξεκούραση).
+3. ΜΗΝ ρωτήσεις για πράγματα που ο χρήστης έχει ΗΔΗ γράψει ρητά στις υποχρεώσεις του.
+4. Κάθε ερώτηση να είναι σύντομη (1 πρόταση), ήπια και ενθαρρυντική, με έτοιμο σύντομο τίτλο εργασίας (suggestedTaskTitle) ώστε αν πατήσει «Ναι» να μπει κατευθείαν στο πρόγραμμα.`,
+        config: {
+          systemInstruction: buildAdaptiveEngineDirectives(profile),
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              greeting: {
+                type: Type.STRING,
+                description:
+                  'Μία ζεστή, ήρεμη εισαγωγική πρόταση (π.χ. «Πριν φτιάξουμε το πρόγραμμα, ας δούμε μήπως σου διέφυγε κάτι σημαντικό.»).',
+              },
+              detectedProfileSummary: {
+                type: Type.STRING,
+                description:
+                  'Σύντομη ετικέτα 3-6 λέξεων για το προφίλ βάσει του οποίου έγιναν οι ερωτήσεις (π.χ. «Φοιτητής Χημικού · 1ο έτος» ή «Καθημερινή οργάνωση»).',
+              },
+              questions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    id: { type: Type.STRING },
+                    category: {
+                      type: Type.STRING,
+                      description: 'Σύντομη κατηγορία 1-2 λέξεων (π.χ. «Μάθημα», «Εργαστήριο», «Προθεσμία», «Καθημερινότητα»).',
+                    },
+                    question: {
+                      type: Type.STRING,
+                      description: 'Σύντομη, φιλική ερώτηση υπενθύμισης προς τον χρήστη.',
+                    },
+                    whySuggested: {
+                      type: Type.STRING,
+                      description: 'Πολύ σύντομος λόγος 1 πρότασης (π.χ. «Συχνό μάθημα 1ου έτους Χημικού»).',
+                    },
+                    suggestedTaskTitle: {
+                      type: Type.STRING,
+                      description: 'Σύντομος τίτλος υποχρέωσης αν ο χρήστης πει «Ναι» (π.χ. «Διάβασμα Μαθηματικά 1»).',
+                    },
+                    suggestedDay: {
+                      type: Type.STRING,
+                      description: 'Προτεινόμενη ημέρα από τις επιλεγμένες ημέρες της εβδομάδας.',
+                    },
+                    estimatedMinutes: { type: Type.INTEGER },
+                  },
+                  required: [
+                    'id',
+                    'category',
+                    'question',
+                    'whySuggested',
+                    'suggestedTaskTitle',
+                    'estimatedMinutes',
+                  ],
+                },
+              },
+            },
+            required: ['greeting', 'detectedProfileSummary', 'questions'],
+          },
+        },
+      });
+
+      const parsed = safeParseJson(response.text, 'Κενή απάντηση από τις ερωτήσεις υπενθύμισης.');
+      setServerCached(cacheKey, parsed);
+      res.json(parsed);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // MODE 3C: Weekly Schedule — Day-by-Day Schedule Generation
+  // ---------------------------------------------------------------------------
+  app.post('/api/weekly-schedule/generate', async (req: Request, res: Response) => {
+    try {
+      const { weeklyObligations, selectedDays, energyLevel, memoryAnswers, profile } =
+        req.body as {
+          weeklyObligations?: string;
+          selectedDays?: string[];
+          energyLevel?: 'low' | 'medium' | 'high';
+          memoryAnswers?: Array<{
+            questionId: string;
+            question: string;
+            suggestedTaskTitle: string;
+            answer: 'yes' | 'no' | 'already_done';
+            extraNote?: string;
+          }>;
+          profile?: ProfileInput;
+        };
+
+      const daysArr =
+        Array.isArray(selectedDays) && selectedDays.length > 0
+          ? selectedDays
+          : ['Δευτέρα', 'Τρίτη', 'Τετάρτη', 'Πέμπτη', 'Παρασκευή', 'Σάββατο', 'Κυριακή'];
+
+      const confirmedMemoryItems = (memoryAnswers || []).filter((a) => a.answer === 'yes');
+      const excludedMemoryItems = (memoryAnswers || []).filter((a) => a.answer !== 'yes');
+
+      const obligationsText = (weeklyObligations || '').trim();
+      if (!obligationsText && confirmedMemoryItems.length === 0) {
+        return res.status(400).json({
+          error: 'Γράψε τουλάχιστον μία υποχρέωση ή επίλεξε «Ναι» σε κάποια υπενθύμιση για να φτιάξουμε το πρόγραμμα.',
+        });
+      }
+
+      const cacheKey = buildServerCacheKey('weekly-generate', {
+        ob: obligationsText,
+        days: daysArr,
+        e: energyLevel || 'medium',
+        ans: memoryAnswers || [],
+        p: normalizeProfileForCache(profile),
+      });
+      const cached = getServerCached(cacheKey);
+      if (cached) {
+        return res.json(cached);
+      }
+
+      const confirmedBlock =
+        confirmedMemoryItems.length > 0
+          ? `\nΕπιπλέον υποχρεώσεις που ΘΥΜΗΘΗΚΕ ο χρήστης από τις ερωτήσεις AI (ΠΡΕΠΕΙ να μπουν στο πρόγραμμα με fromMemoryCheck: true):\n${confirmedMemoryItems
+              .map(
+                (a) =>
+                  `- ${a.suggestedTaskTitle}${a.extraNote?.trim() ? ` (σημείωση χρήστη: ${a.extraNote.trim()})` : ''}`
+              )
+              .join('\n')}`
+          : '';
+
+      const excludedBlock =
+        excludedMemoryItems.length > 0
+          ? `\nΜΗΝ συμπεριλάβεις αυτά (ο χρήστης είπε Όχι ή ότι τα έχει ήδη κάνει):\n${excludedMemoryItems
+              .map((a) => `- ${a.suggestedTaskTitle} (${a.answer === 'already_done' ? 'ήδη έγινε' : 'δεν χρειάζεται'})`)
+              .join('\n')}`
+          : '';
+
+      const response = await generateContentWithFallback({
+        contents: `Φτιάξε ένα ήρεμο, ρεαλιστικό εβδομαδιαίο πρόγραμμα για τις ημέρες: ${daysArr.join(', ')}.
+Επίπεδο ενέργειας χρήστη: ${energyLevel || 'medium'}.
+Προφίλ χρήστη: ${(profile?.userContext || '').trim() || 'Γενικό προφίλ'}.
+
+Υποχρεώσεις που έγραψε ο χρήστης:
+${obligationsText ? `«${obligationsText}»` : '(Κανένα αρχικό κείμενο — χρησιμοποίησε τις υποχρεώσεις από τον έλεγχο μνήμης.)'}
+${confirmedBlock}
+${excludedBlock}
+
+Κανόνες εξαγωγής προγράμματος (φιλικό για επιτελικές δυσκολίες):
+1. Μοίρασε τις υποχρεώσεις ισορροπημένα στις επιλεγμένες ημέρες (${daysArr.join(', ')}) χωρίς υπερφόρτωση (ιδανικά 1 έως 3 μικρές, καθαρές ενέργειες ανά ημέρα, σεβόμενος τυχόν συγκεκριμένες ημέρες/προθεσμίες που ανέφερε ο χρήστης).
+2. Για κάθε ενέργεια, το firstAction ΠΡΕΠΕΙ να είναι σύντομη ΕΝΤΟΛΗ σε προστακτική β' ενικού (π.χ. «Άνοιξε τις σημειώσεις Μαθηματικά 1 και λύσε την 1η άσκηση», «Στείλε το email στη γραμματεία»).
+3. Σημείωσε fromMemoryCheck: true ΜΟΝΟ για τις ενέργειες που προήλθαν από τις επιβεβαιωμένες ερωτήσεις υπενθύμισης του AI.
+4. Συμπεριέλαβε μόνο ημέρες που ανήκουν στις επιλεγμένες ημέρες, με τη σωστή σειρά της εβδομάδας.`,
+        config: {
+          systemInstruction: buildAdaptiveEngineDirectives(profile),
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              overview: {
+                type: Type.STRING,
+                description: 'Σύντομη, καθησυχαστική σύνοψη 1-2 προτάσεων για το εβδομαδιαίο πρόγραμμα.',
+              },
+              gentleTip: {
+                type: Type.STRING,
+                description: 'Μία πρακτική συμβουλή χαμηλής πίεσης για να τηρήσει το πρόγραμμα χωρίς άγχος.',
+              },
+              days: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    day: { type: Type.STRING },
+                    focusNote: {
+                      type: Type.STRING,
+                      description: 'Σύντομη φράση 3-7 λέξεων για τον ρυθμό της ημέρας.',
+                    },
+                    items: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          id: { type: Type.STRING },
+                          title: { type: Type.STRING },
+                          timeSlot: {
+                            type: Type.STRING,
+                            enum: ['Πρωί', 'Μεσημέρι', 'Απόγευμα', 'Βράδυ'],
+                          },
+                          firstAction: {
+                            type: Type.STRING,
+                            description: 'Συγκεκριμένη πρώτη κίνηση 2 λεπτών σε προστακτική.',
+                          },
+                          estimatedMinutes: { type: Type.INTEGER },
+                          category: { type: Type.STRING },
+                          fromMemoryCheck: { type: Type.BOOLEAN },
+                        },
+                        required: [
+                          'id',
+                          'title',
+                          'timeSlot',
+                          'firstAction',
+                          'estimatedMinutes',
+                          'category',
+                        ],
+                      },
+                    },
+                  },
+                  required: ['day', 'focusNote', 'items'],
+                },
+              },
+            },
+            required: ['overview', 'gentleTip', 'days'],
+          },
+        },
+      });
+
+      const parsed = safeParseJson(response.text, 'Κενή απάντηση κατά την εξαγωγή προγράμματος.');
+      setServerCached(cacheKey, parsed);
       res.json(parsed);
     } catch (err) {
       handleApiError(res, err);
@@ -696,7 +1163,7 @@ ${extraContext.join('\n')}
   // ---------------------------------------------------------------------------
   // MODE 4: "Χρειάζομαι τον Buddy" (Contextual AI Desktop Buddy)
   // ---------------------------------------------------------------------------
-  app.post('/api/buddy/analyze', async (req: Request, res: Response) => {
+  app.post('/api/buddy/analyze', hfa.middleware.buddyAnalyze, async (req: Request, res: Response) => {
     try {
       const {
         message,
@@ -740,17 +1207,21 @@ ${extraContext.join('\n')}
       const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
 
       if (screenBase64) {
+        const mediaCheck = validateGeminiInlineMedia(screenBase64, screenMimeType, false);
+        if (!mediaCheck.ok) {
+          return res.status(400).json({ error: mediaCheck.error });
+        }
         parts.push({
           inlineData: {
-            mimeType: screenMimeType || 'image/jpeg',
+            mimeType: mediaCheck.mimeType,
             data: screenBase64,
           },
         });
       }
 
       const historyText = (history || [])
-        .slice(-6)
-        .map((m) => `${m.role === 'user' ? 'Χρήστης' : 'Buddy'}: ${m.text}`)
+        .slice(-4)
+        .map((m) => `${m.role === 'user' ? 'Χρήστης' : 'Buddy'}: ${(m.text || '').slice(0, 280)}`)
         .join('\n');
 
       const colorContext = inspectedColor
@@ -819,7 +1290,7 @@ ${historyText ? `\nΠρόσφατη συνομιλία:\n${historyText}` : ''}
   });
 
   // Accessibility Friction Reporting
-  app.post('/api/buddy/friction-report', async (req: Request, res: Response) => {
+  app.post('/api/buddy/friction-report', hfa.middleware.frictionReport, async (req: Request, res: Response) => {
     try {
       const { serviceName, pageUrl, barrierDescription, screenBase64, screenMimeType, profile } = req.body as {
         serviceName?: string;
@@ -836,12 +1307,28 @@ ${historyText ? `\nΠρόσφατη συνομιλία:\n${historyText}` : ''}
         });
       }
 
+      const cacheKey = buildServerCacheKey('friction-report', {
+        s: (serviceName || '').trim(),
+        u: (pageUrl || '').trim(),
+        b: barrierDescription.trim(),
+        img: hashBase64Fingerprint(screenBase64, screenMimeType),
+        p: normalizeProfileForCache(profile),
+      });
+      const cached = getServerCached(cacheKey);
+      if (cached) {
+        return res.json(cached);
+      }
+
       const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
 
       if (screenBase64) {
+        const mediaCheck = validateGeminiInlineMedia(screenBase64, screenMimeType, false);
+        if (!mediaCheck.ok) {
+          return res.status(400).json({ error: mediaCheck.error });
+        }
         parts.push({
           inlineData: {
-            mimeType: screenMimeType || 'image/jpeg',
+            mimeType: mediaCheck.mimeType,
             data: screenBase64,
           },
         });
@@ -887,6 +1374,7 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
       });
 
       const parsed = safeParseJson(response.text, 'Αδυναμία σύνταξης αναφοράς εμποδίου.');
+      setServerCached(cacheKey, parsed);
       res.json(parsed);
     } catch (err) {
       handleApiError(res, err);
@@ -1176,7 +1664,7 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
     }
   });
 
-  // Unary JSON audio endpoint with guaranteed Greek MP3 fallback
+  // Unary JSON audio endpoint prioritizing zero-credit Greek MP3 synthesis
   app.post('/api/speech/tts', async (req: Request, res: Response) => {
     try {
       const { text } = req.body as { text?: string };
@@ -1186,35 +1674,335 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
       }
 
       try {
-        const ttsRequest = buildGreekTtsRequest(cleanText);
-        let response;
-        try {
-          const aiBeta = getGenAIClient('v1beta');
-          response = await aiBeta.models.generateContent(ttsRequest);
-        } catch (err) {
-          if (!isModelNotFoundError(err)) {
-            throw err;
-          }
-          const ai = getGenAIClient();
-          response = await ai.models.generateContent(ttsRequest);
-        }
-
-        const audioBase64 = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-        if (audioBase64) {
-          res.json({ audioBase64, mimeType: 'audio/wav' });
-          return;
-        }
+        const mp3Buffer = await synthesizeNativeGreekMp3(cleanText);
+        res.json({
+          audioBase64: mp3Buffer.toString('base64'),
+          mimeType: 'audio/mpeg',
+        });
+        return;
       } catch {
-        // Fall through to native Greek MP3 TTS when Gemini TTS quota is reached
+        // Fallback to Gemini TTS only if native Greek MP3 synthesis fails
       }
 
-      const mp3Buffer = await synthesizeNativeGreekMp3(cleanText);
-      res.json({
-        audioBase64: mp3Buffer.toString('base64'),
-        mimeType: 'audio/mpeg',
-      });
+      const ttsRequest = buildGreekTtsRequest(cleanText);
+      let response;
+      try {
+        const aiBeta = getGenAIClient('v1beta');
+        response = await aiBeta.models.generateContent(ttsRequest);
+      } catch (err) {
+        if (!isModelNotFoundError(err)) {
+          throw err;
+        }
+        const ai = getGenAIClient();
+        response = await ai.models.generateContent(ttsRequest);
+      }
+
+      const audioBase64 = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      if (!audioBase64) {
+        throw new Error('Δεν επιστράφηκε ήχος από την υπηρεσία φωνητικής ανάγνωσης.');
+      }
+      res.json({ audioBase64, mimeType: 'audio/wav' });
     } catch (err) {
       handleApiError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // AAC SYMBOLS PROXY & CACHE (Zero AI Tokens: ARASAAC Greek API + Mulberry SVG)
+  // ---------------------------------------------------------------------------
+  const AAC_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+  const AAC_CACHE_LIMIT = 300;
+  const aacSearchCache = new Map<
+    string,
+    { ts: number; data: { id: number | null; keyword: string; imageUrl: string | null } }
+  >();
+  const aacBinaryCache = new Map<string, { ts: number; contentType: string; data: Buffer }>();
+  const mulberryRawSvgCache = new Map<string, { ts: number; svg: string }>();
+
+  // Strict allowlist of verified Mulberry Symbols SVG files (CC BY-SA) — prevents SSRF & path traversal
+  const MULBERRY_SVG_ALLOWLIST: Record<string, string> = {
+    start: 'begin_start.svg',
+    steps: 'step_by_step.svg',
+    read: 'read_book_,_to.svg',
+    study: 'study_,_to.svg',
+    break: 'break_time_1.svg',
+    water: 'water.svg',
+    drink: 'drink_,_to.svg',
+    clock: 'clock.svg',
+    timer: 'timer_2.svg',
+    calendar: 'calendar.svg',
+    list: 'worksheet.svg',
+    notebook: 'notebook.svg',
+    write: 'write_,_to.svg',
+    pen: 'pen_and_paper.svg',
+    desk: 'desk.svg',
+    tidy: 'tidy_up_,_to.svg',
+    clean_room: 'clean_room.svg',
+    dishes: 'clean_dishes.svg',
+    wash_hands: 'wash_hands_,_to.svg',
+    laundry: 'wash_clothes_,_to.svg',
+    trash: 'bin_bag.svg',
+    computer: 'computer_1.svg',
+    laptop: 'laptop.svg',
+    folder: 'computer_folder.svg',
+    file: 'file.svg',
+    email: 'email.svg',
+    email_send: 'email_send_,_to.svg',
+    phone: 'mobile_phone.svg',
+    call: 'telephone_handset.svg',
+    shop: 'shop.svg',
+    food: 'food.svg',
+    cook: 'cook_,_to.svg',
+    eat: 'eat_,_to.svg',
+    coffee: 'coffee.svg',
+    tea: 'tea.svg',
+    rest: 'rest_,_to.svg',
+    relax: 'relax_,_to.svg',
+    sleep: 'bed_time.svg',
+    walk: 'walk_,_to.svg',
+    music: 'music.svg',
+    headphones: 'headphones.svg',
+    quiet: 'quiet.svg',
+    help: 'help_,_to.svg',
+    think: 'think_,_to.svg',
+    finish: 'finish.svg',
+    correct: 'correct.svg',
+    home: 'house.svg',
+    door: 'door.svg',
+    keys: 'key_1.svg',
+    school: 'school.svg',
+    maths: 'maths.svg',
+    science: 'science.svg',
+    lab: 'test_tube.svg',
+    exam: 'test.svg',
+    work: 'work_,_to.svg',
+    money: 'money.svg',
+    doctor: 'doctor_1a.svg',
+    medicine: 'medicine.svg',
+    shower: 'shower.svg',
+    clothes: 'clothes_neat.svg',
+    bus: 'bus.svg',
+    car: 'car.svg',
+    open: 'open_,_to.svg',
+    close: 'close_,_to.svg',
+    paper: 'paper.svg',
+    card: 'card.svg',
+  };
+
+  function setAacMapLru<V>(map: Map<string, V>, key: string, val: V) {
+    if (map.has(key)) map.delete(key);
+    while (map.size >= AAC_CACHE_LIMIT) {
+      const oldest = map.keys().next().value;
+      if (!oldest) break;
+      map.delete(oldest);
+    }
+    map.set(key, val);
+  }
+
+  function sanitizeAndThemeMulberrySvg(rawSvg: string, theme: string): string {
+    // Defensively strip any active content if upstream ever changed
+    const safeSvg = rawSvg
+      .replace(/<\?xml[\s\S]*?\?>/gi, '')
+      .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+
+    let styleBlock = '';
+    if (theme === 'calm') {
+      // Low-Stimulation mode: soft desaturated sage-charcoal outlines and gentle muted fills
+      styleBlock =
+        '<style>svg{filter:saturate(0.32) contrast(0.92);} [stroke="#000"],[stroke="#000000"],[stroke="black"]{stroke:#2e3d34!important;} [fill="#000"],[fill="#000000"],[fill="black"]{fill:#2e3d34!important;}</style>';
+    } else if (theme === 'dark') {
+      // Dark theme: clean luminous outlines with balanced contrast on dark purple-slate surfaces
+      styleBlock =
+        '<style>[stroke="#000"],[stroke="#000000"],[stroke="black"]{stroke:#f0eaf8!important;} [fill="#000"],[fill="#000000"],[fill="black"]{fill:#f0eaf8!important;} [fill="#fff"],[fill="#ffffff"],[fill="white"],[fill="#FFF"],[fill="#FFFFFF"]{fill:#241c30!important;}</style>';
+    } else if (theme === 'high-contrast') {
+      // High-Contrast WCAG AAA mode: crisp high-visibility yellow/white monochrome vector lines on black
+      styleBlock =
+        '<style>*{vector-effect:non-scaling-stroke;} [stroke]:not([stroke="none"]){stroke:#ffe600!important;stroke-width:28!important;} [fill]:not([fill="none"]){fill:#000000!important;stroke:#ffe600!important;} [fill="#000"],[fill="#000000"],[fill="black"]{fill:#ffe600!important;}</style>';
+    } else {
+      // Light theme: harmonize black lines with mitos deep plum brand ink
+      styleBlock =
+        '<style>[stroke="#000"],[stroke="#000000"],[stroke="black"]{stroke:#2d1a3e!important;}</style>';
+    }
+
+    return safeSvg.replace(/(<svg\b[^>]*>)/i, `$1${styleBlock}`);
+  }
+
+  // Search ARASAAC open Greek pictogram API (CC BY-NC-SA)
+  app.get('/api/aac/arasaac/search', async (req: Request, res: Response) => {
+    try {
+      const rawQ = typeof req.query.q === 'string' ? req.query.q : '';
+      const cleaned = rawQ
+        .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 60);
+
+      if (!cleaned) {
+        return res.status(400).json({ error: 'Απαιτείται λέξη-κλειδί για αναζήτηση συμβόλου.' });
+      }
+
+      const cacheKey = cleaned.toLowerCase();
+      const cached = aacSearchCache.get(cacheKey);
+      if (cached && Date.now() - cached.ts < AAC_CACHE_TTL_MS) {
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        return res.json(cached.data);
+      }
+
+      const encoded = encodeURIComponent(cleaned);
+      const endpoints = [
+        `https://api.arasaac.org/v1/pictograms/el/bestsearch/${encoded}`,
+        `https://api.arasaac.org/v1/pictograms/el/search/${encoded}`,
+      ];
+
+      let matchedId: number | null = null;
+      let matchedKeyword = cleaned;
+
+      for (const endpoint of endpoints) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5000);
+        try {
+          const upstream = await fetch(endpoint, {
+            signal: controller.signal,
+            headers: { Accept: 'application/json', 'User-Agent': 'mitos-accessibility-app' },
+          });
+          if (upstream.ok) {
+            const payload = (await upstream.json()) as Array<{
+              _id?: number;
+              keywords?: Array<{ keyword?: string }>;
+            }>;
+            if (Array.isArray(payload) && payload.length > 0 && typeof payload[0]._id === 'number') {
+              matchedId = payload[0]._id;
+              const kw = payload[0].keywords?.[0]?.keyword?.trim();
+              if (kw) matchedKeyword = kw;
+              break;
+            }
+          }
+        } catch {
+          // try fallback endpoint or return graceful miss
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+
+      const result = {
+        id: matchedId,
+        keyword: matchedKeyword,
+        imageUrl: matchedId ? `/api/aac/arasaac/image/${matchedId}` : null,
+      };
+      setAacMapLru(aacSearchCache, cacheKey, { ts: Date.now(), data: result });
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.json(result);
+    } catch {
+      res.status(502).json({ id: null, keyword: '', imageUrl: null });
+    }
+  });
+
+  // Proxy ARASAAC static PNG image by strictly numeric pictogram ID
+  app.get('/api/aac/arasaac/image/:id', async (req: Request, res: Response) => {
+    try {
+      const id = String(req.params.id || '');
+      if (!/^\d{1,8}$/.test(id)) {
+        return res.status(400).send('Invalid pictogram ID');
+      }
+
+      const cacheKey = `arasaac:${id}`;
+      const cached = aacBinaryCache.get(cacheKey);
+      if (cached && Date.now() - cached.ts < AAC_CACHE_TTL_MS) {
+        res.setHeader('Content-Type', cached.contentType);
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        return res.send(cached.data);
+      }
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 6000);
+      try {
+        const upstream = await fetch(`https://static.arasaac.org/pictograms/${id}/${id}_300.png`, {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'mitos-accessibility-app' },
+        });
+        if (!upstream.ok) {
+          return res.status(404).send('Pictogram not found');
+        }
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        setAacMapLru(aacBinaryCache, cacheKey, {
+          ts: Date.now(),
+          contentType: 'image/png',
+          data: buf,
+        });
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.send(buf);
+      } finally {
+        clearTimeout(timeout);
+      }
+    } catch {
+      res.status(502).send('Pictogram fetch failed');
+    }
+  });
+
+  // Serve strictly allowlisted Mulberry SVG symbols (CC BY-SA) with CSS theme adaptation
+  app.get('/api/aac/mulberry/:slug', async (req: Request, res: Response) => {
+    try {
+      const slug = String(req.params.slug || '').toLowerCase();
+      const filename = Object.prototype.hasOwnProperty.call(MULBERRY_SVG_ALLOWLIST, slug)
+        ? MULBERRY_SVG_ALLOWLIST[slug]
+        : undefined;
+      if (!filename) {
+        return res.status(404).send('Unknown Mulberry symbol');
+      }
+
+      const rawTheme = typeof req.query.theme === 'string' ? req.query.theme : 'light';
+      const theme =
+        rawTheme === 'calm' || rawTheme === 'dark' || rawTheme === 'high-contrast'
+          ? rawTheme
+          : 'light';
+
+      let rawSvg: string | null = null;
+      const cached = mulberryRawSvgCache.get(slug);
+      if (cached && Date.now() - cached.ts < AAC_CACHE_TTL_MS) {
+        rawSvg = cached.svg;
+      } else {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 6000);
+        try {
+          const encodedFile = encodeURIComponent(filename);
+          const upstream = await fetch(
+            `https://cdn.jsdelivr.net/gh/mulberrysymbols/mulberry-symbols@master/EN/${encodedFile}`,
+            {
+              signal: controller.signal,
+              headers: { 'User-Agent': 'mitos-accessibility-app' },
+            }
+          );
+          if (!upstream.ok) {
+            return res.status(404).send('Mulberry symbol not found');
+          }
+          const text = await upstream.text();
+          if (!text.includes('<svg')) {
+            return res.status(502).send('Invalid SVG payload');
+          }
+          rawSvg = text;
+          setAacMapLru(mulberryRawSvgCache, slug, { ts: Date.now(), svg: text });
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+
+      const themedSvg = sanitizeAndThemeMulberrySvg(rawSvg, theme);
+      res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+      );
+      res.send(themedSvg);
+    } catch {
+      res.status(502).send('Mulberry SVG fetch failed');
     }
   });
 
@@ -1224,7 +2012,7 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);

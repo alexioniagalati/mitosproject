@@ -1,0 +1,42 @@
+{
+  "name": "@mitosteam/hfa-safe",
+  "version": "0.1.0",
+  "description": "Mitos-specific, consent-gated hierarchical feedback learning and reviewed adaptation policies.",
+  "type": "module",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "node": ">=20" },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./express": { "types": "./dist/express.d.ts", "import": "./dist/express.js" },
+    "./postgres": { "types": "./dist/postgres-store.d.ts", "import": "./dist/postgres-store.js" },
+    "./browser": { "types": "./dist/browser.d.ts", "import": "./dist/browser.js" }
+  },
+  "files": ["dist", "src", "test", "migrations", "integration", "README.md"],
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && node node_modules/typescript/bin/tsc -p tsconfig.json",
+    "check": "node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit",
+    "check:integration": "node node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --esModuleInterop --target ES2022 --module NodeNext --moduleResolution NodeNext integration/mitos-server.example.ts integration/mitos-client.example.ts",
+    "test": "npm run build && npm run check:integration && node --test test/*.test.js",
+    "pack:package": "npm test && npm pack"
+  },
+  "dependencies": {
+    "pg": "^8.16.3"
+  },
+  "peerDependencies": {
+    "express": "^4.21.0 || ^5.1.0"
+  },
+  "peerDependenciesMeta": {
+    "express": { "optional": true }
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^22.18.0",
+    "@types/pg": "^8.15.5",
+    "express": "^5.1.0",
+    "typescript": "^5.9.3"
+  }
+}

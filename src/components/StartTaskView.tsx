@@ -9,9 +9,6 @@ import {
   Loader2,
   X,
   Sparkles,
-  Clock,
-  Play,
-  Pause,
 } from 'lucide-react';
 import type {
   AccessibilityProfile,
@@ -21,9 +18,14 @@ import type {
 } from '../types/accessibility';
 import { fileToEncodedMedia, urlToEncodedImage, type EncodedMedia } from '../utils/mediaHelpers';
 import { startTaskApi, breakDownStepApi } from '../utils/apiClient';
-import { fireSensoryAlerts } from '../utils/sensoryAlerts';
+import {
+  notifyTaskBreakdownRequested,
+  notifyTaskStepCompleted,
+} from '../utils/hfaClient';
 import { VoiceRecorderButton } from './VoiceRecorderButton';
 import { ReadAloudButton } from './ReadAloudButton';
+import { FocusTimerPanel } from './FocusTimerPanel';
+import { AacPictogram } from './AacPictogram';
 
 const DEMO_DESK_IMAGE = '/src/assets/images/demo_cluttered_desk_1795857332337.jpg';
 
@@ -61,11 +63,6 @@ export function StartTaskView({
   const [completedIds, setCompletedIds] = useState<string[]>([]);
   const [isFinished, setIsFinished] = useState(false);
 
-  // Interactive Step Timer state (wired to Personalise Screen 2 timer & sensory alerts)
-  const [secondsLeft, setSecondsLeft] = useState<number>(0);
-  const [timerRunning, setTimerRunning] = useState<boolean>(false);
-  const [timerDoneBanner, setTimerDoneBanner] = useState<boolean>(false);
-
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -80,7 +77,7 @@ export function StartTaskView({
     if (!file) return;
     setError(null);
     try {
-      const encoded = await fileToEncodedMedia(file);
+      const encoded = await fileToEncodedMedia(file, 'scene');
       setMedia(encoded);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Αδυναμία φόρτωσης φωτογραφίας.');
@@ -90,7 +87,7 @@ export function StartTaskView({
   const handleLoadDemo = async () => {
     setError(null);
     try {
-      const encoded = await urlToEncodedImage(DEMO_DESK_IMAGE, 'Ακατάστατο γραφείο μελέτης');
+      const encoded = await urlToEncodedImage(DEMO_DESK_IMAGE, 'Ακατάστατο γραφείο μελέτης', 'scene');
       setMedia(encoded);
       setDescription(
         'Θέλω να τακτοποιήσω το γραφείο μου και να ξεκινήσω διάβασμα, αλλά δεν ξέρω από πού να αρχίσω.'
@@ -129,47 +126,10 @@ export function StartTaskView({
 
   const currentStep = steps[currentIndex];
 
-  // Reset step timer cleanly whenever active step changes
-  useEffect(() => {
-    if (!currentStep) {
-      setSecondsLeft(0);
-      setTimerRunning(false);
-      setTimerDoneBanner(false);
-      return;
-    }
-    const mins =
-      profile.defaultTimerMinutes > 0
-        ? Math.min(profile.defaultTimerMinutes, Math.max(1, currentStep.estimatedMinutes || 5))
-        : Math.max(1, currentStep.estimatedMinutes || 3);
-    setSecondsLeft(mins * 60);
-    setTimerRunning(false);
-    setTimerDoneBanner(false);
-  }, [currentStep?.id, currentStep?.estimatedMinutes, profile.defaultTimerMinutes]);
-
-  // Countdown tick & sensory alert trigger
-  useEffect(() => {
-    if (!timerRunning) return;
-    if (secondsLeft <= 0) {
-      setTimerRunning(false);
-      setTimerDoneBanner(true);
-      fireSensoryAlerts(profile, onTriggerScreenFlash);
-      return;
-    }
-    const id = window.setInterval(() => {
-      setSecondsLeft((s) => Math.max(0, s - 1));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [timerRunning, secondsLeft, profile, onTriggerScreenFlash]);
-
-  const formatTimer = (totalSeconds: number) => {
-    const m = Math.floor(totalSeconds / 60);
-    const s = totalSeconds % 60;
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  };
-
   const handleNextStep = () => {
     if (!currentStep) return;
     setCompletedIds((prev) => (prev.includes(currentStep.id) ? prev : [...prev, currentStep.id]));
+    notifyTaskStepCompleted();
     if (currentIndex + 1 < steps.length) {
       setCurrentIndex((i) => i + 1);
     } else {
@@ -179,6 +139,7 @@ export function StartTaskView({
 
   const handleMakeSmaller = async () => {
     if (!currentStep || !plan) return;
+    notifyTaskBreakdownRequested();
     setBreakingDown(true);
     setError(null);
     try {
@@ -242,6 +203,13 @@ export function StartTaskView({
           </button>
         )}
       </div>
+
+      <FocusTimerPanel
+        profile={profile}
+        onTriggerScreenFlash={onTriggerScreenFlash}
+        suggestedMinutes={currentStep?.estimatedMinutes}
+        suggestedLabel="βήμα"
+      />
 
       {/* Stage 1: Guide_me_01 Input Card */}
       {!plan && (
@@ -459,6 +427,21 @@ export function StartTaskView({
               color: 'var(--text-primary)',
             }}
           >
+            {(profile.aacSymbolSet || 'arasaac') !== 'off' && (
+              <div className="flex justify-center">
+                <AacPictogram
+                  text={`${currentStep.objectFocus || ''} ${currentStep.title} ${currentStep.instruction}`}
+                  symbolSet={profile.aacSymbolSet || 'arasaac'}
+                  theme={profile.visualTheme}
+                  localOnlyMode={profile.localOnlyMode}
+                  fallbackSlug="steps"
+                  fallbackQuery="ξεκινώ"
+                  size="lg"
+                  showLabel
+                />
+              </div>
+            )}
+
             {currentStep.objectFocus && (
               <div
                 className="text-xs font-bold uppercase tracking-wide"
@@ -493,85 +476,6 @@ export function StartTaskView({
                 label="Άκουσε το βήμα"
               />
             </div>
-
-            {/* Integrated Task Countdown Timer + Sensory Alarm */}
-            {profile.timerEnabled && (
-              <div
-                className="mt-2 p-3.5 rounded-[20px] flex flex-wrap items-center justify-between gap-2.5 text-left"
-                style={{ backgroundColor: 'var(--bg-surface)' }}
-              >
-                <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 shrink-0" style={{ color: 'var(--brand-ink)' }} aria-hidden="true" />
-                  <span
-                    className="text-lg font-extrabold font-mono-tabular"
-                    style={{ color: 'var(--brand-ink)' }}
-                  >
-                    {formatTimer(secondsLeft)}
-                  </span>
-                  {timerDoneBanner && (
-                    <span
-                      className="text-xs font-extrabold px-2.5 py-0.5 rounded-full"
-                      style={{
-                        backgroundColor: 'var(--tile-guide-bg)',
-                        color: 'var(--tile-guide-sub)',
-                      }}
-                    >
-                      Τέλος χρόνου!
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (secondsLeft === 0) {
-                        const mins = Math.max(1, currentStep.estimatedMinutes || 3);
-                        setSecondsLeft(mins * 60);
-                        setTimerDoneBanner(false);
-                      }
-                      setTimerRunning((r) => !r);
-                    }}
-                    className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-extrabold cursor-pointer"
-                    style={{
-                      backgroundColor: timerRunning
-                        ? 'var(--tile-todo-bg)'
-                        : 'var(--tile-guide-bg)',
-                      color: timerRunning ? 'var(--tile-todo-sub)' : 'var(--tile-guide-sub)',
-                    }}
-                  >
-                    {timerRunning ? (
-                      <>
-                        <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Παύση</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Έναρξη</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const mins = Math.max(1, currentStep.estimatedMinutes || 3);
-                      setSecondsLeft(mins * 60);
-                      setTimerRunning(false);
-                      setTimerDoneBanner(false);
-                    }}
-                    aria-label="Επαναφορά χρονομέτρου"
-                    className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer"
-                    style={{
-                      backgroundColor: 'var(--bg-subtle)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            )}
           </article>
 
           {error && (
@@ -682,15 +586,30 @@ export function StartTaskView({
             color: 'var(--text-primary)',
           }}
         >
-          <div
-            className="w-12 h-12 rounded-full mx-auto flex items-center justify-center"
-            style={{
-              backgroundColor: 'var(--tile-guide-sub)',
-              color: '#ffffff',
-            }}
-          >
-            <Check className="w-6 h-6" aria-hidden="true" />
-          </div>
+          {(profile.aacSymbolSet || 'arasaac') !== 'off' ? (
+            <div className="flex justify-center">
+              <AacPictogram
+                text="διάλειμμα"
+                symbolSet={profile.aacSymbolSet || 'arasaac'}
+                theme={profile.visualTheme}
+                localOnlyMode={profile.localOnlyMode}
+                fallbackSlug="break"
+                fallbackQuery="διάλειμμα"
+                size="lg"
+                showLabel
+              />
+            </div>
+          ) : (
+            <div
+              className="w-12 h-12 rounded-full mx-auto flex items-center justify-center"
+              style={{
+                backgroundColor: 'var(--tile-guide-sub)',
+                color: '#ffffff',
+              }}
+            >
+              <Check className="w-6 h-6" aria-hidden="true" />
+            </div>
+          )}
           <h2
             className="text-2xl font-extrabold font-display"
             style={{ color: 'var(--brand-ink)' }}

@@ -6,14 +6,12 @@ import {
   Sparkles,
   Eye,
   EyeOff,
-  Clock,
-  Play,
-  Pause,
-  RotateCcw,
 } from 'lucide-react';
 import type { AccessibilityProfile, TodoItem } from '../types/accessibility';
-import { fireSensoryAlerts } from '../utils/sensoryAlerts';
 import { VoiceRecorderButton } from './VoiceRecorderButton';
+import { FocusTimerPanel } from './FocusTimerPanel';
+import { AacPictogram } from './AacPictogram';
+import { notifyTodoOutcome } from '../utils/hfaClient';
 
 const STORAGE_KEY = 'mitos_todos_v1';
 
@@ -55,37 +53,6 @@ export function TodoListView({
   const [focusOneOnly, setFocusOneOnly] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const defaultMins = profile.defaultTimerMinutes > 0 ? profile.defaultTimerMinutes : 15;
-  const [secondsLeft, setSecondsLeft] = useState<number>(defaultMins * 60);
-  const [timerRunning, setTimerRunning] = useState<boolean>(false);
-  const [timerDone, setTimerDone] = useState<boolean>(false);
-
-  useEffect(() => {
-    setSecondsLeft(defaultMins * 60);
-    setTimerRunning(false);
-    setTimerDone(false);
-  }, [defaultMins]);
-
-  useEffect(() => {
-    if (!timerRunning) return;
-    if (secondsLeft <= 0) {
-      setTimerRunning(false);
-      setTimerDone(true);
-      fireSensoryAlerts(profile, onTriggerScreenFlash);
-      return;
-    }
-    const id = window.setInterval(() => {
-      setSecondsLeft((s) => Math.max(0, s - 1));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [timerRunning, secondsLeft, profile, onTriggerScreenFlash]);
-
-  const formatTimer = (total: number) => {
-    const m = Math.floor(total / 60);
-    const s = total % 60;
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  };
-
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
@@ -106,6 +73,10 @@ export function TodoListView({
   };
 
   const toggleItem = (id: string) => {
+    const target = items.find((it) => it.id === id);
+    if (target) {
+      notifyTodoOutcome(!target.done);
+    }
     setItems((prev) => prev.map((it) => (it.id === id ? { ...it, done: !it.done } : it)));
   };
 
@@ -153,88 +124,10 @@ export function TodoListView({
         </button>
       </div>
 
-      {/* Optional Active Task Timer Bar when enabled in Personalise Screen 2 */}
-      {profile.timerEnabled && (
-        <section
-          aria-label="Χρονόμετρο συγκέντρωσης"
-          className="p-4 rounded-[24px] border flex flex-wrap items-center justify-between gap-3 shadow-sm"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-hairline)',
-          }}
-        >
-          <div className="flex items-center gap-2.5">
-            <span
-              className="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
-              style={{
-                backgroundColor: 'var(--tile-guide-bg)',
-                color: 'var(--tile-guide-sub)',
-              }}
-            >
-              <Clock className="w-4 h-4" aria-hidden="true" />
-            </span>
-            <div>
-              <div
-                className="text-lg font-extrabold font-mono-tabular leading-none"
-                style={{ color: 'var(--brand-ink)' }}
-              >
-                {formatTimer(secondsLeft)}
-              </div>
-              <div className="text-[11px] font-semibold mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                {timerDone
-                  ? 'Ο χρόνος ολοκληρώθηκε!'
-                  : `Χρονόμετρο task (${defaultMins} λεπτά)`}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (secondsLeft === 0) {
-                  setSecondsLeft(defaultMins * 60);
-                  setTimerDone(false);
-                }
-                setTimerRunning((r) => !r);
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-extrabold cursor-pointer"
-              style={{
-                backgroundColor: timerRunning ? 'var(--tile-todo-bg)' : 'var(--accent-primary)',
-                color: timerRunning ? 'var(--tile-todo-sub)' : 'var(--accent-text)',
-              }}
-            >
-              {timerRunning ? (
-                <>
-                  <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Παύση</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Έναρξη</span>
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSecondsLeft(defaultMins * 60);
-                setTimerRunning(false);
-                setTimerDone(false);
-              }}
-              aria-label="Επαναφορά χρονομέτρου"
-              className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer"
-              style={{
-                backgroundColor: 'var(--bg-subtle)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <RotateCcw className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>
-        </section>
-      )}
+      <FocusTimerPanel
+        profile={profile}
+        onTriggerScreenFlash={onTriggerScreenFlash}
+      />
 
       {/* Add new task card */}
       <section
@@ -340,15 +233,32 @@ export function TodoListView({
                 onClick={() => toggleItem(item.id)}
                 aria-label={item.done ? 'Αποεπιλογή εργασίας' : 'Ολοκλήρωση εργασίας'}
                 aria-pressed={item.done}
-                className="w-7 h-7 rounded-full border-2 flex items-center justify-center shrink-0 cursor-pointer"
-                style={{
-                  backgroundColor: item.done ? 'var(--tile-guide-sub)' : 'transparent',
-                  borderColor: item.done ? 'var(--tile-guide-sub)' : 'var(--border-strong)',
-                  color: '#ffffff',
-                }}
+                className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 cursor-pointer"
               >
-                {item.done && <Check className="w-4 h-4" aria-hidden="true" />}
+                <span
+                  aria-hidden="true"
+                  className="w-7 h-7 rounded-full border-2 flex items-center justify-center"
+                  style={{
+                    backgroundColor: item.done ? 'var(--tile-guide-sub)' : 'transparent',
+                    borderColor: item.done ? 'var(--tile-guide-sub)' : 'var(--border-strong)',
+                    color: '#ffffff',
+                  }}
+                >
+                  {item.done && <Check className="w-4 h-4" aria-hidden="true" />}
+                </span>
               </button>
+
+              {(profile.aacSymbolSet || 'arasaac') !== 'off' && (
+                <AacPictogram
+                  text={item.text}
+                  symbolSet={profile.aacSymbolSet || 'arasaac'}
+                  theme={profile.visualTheme}
+                  localOnlyMode={profile.localOnlyMode}
+                  fallbackSlug="list"
+                  fallbackQuery="λίστα"
+                  size="sm"
+                />
+              )}
 
               <span
                 className={`flex-1 text-base font-medium leading-snug ${
@@ -364,7 +274,7 @@ export function TodoListView({
                   type="button"
                   onClick={() => onGuideTask(item.text)}
                   title="Σπάσε σε μικρά βήματα"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-extrabold shrink-0 cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center gap-1 px-3.5 py-2 rounded-full text-xs font-extrabold shrink-0 cursor-pointer"
                   style={{
                     backgroundColor: 'var(--tile-guide-bg)',
                     color: 'var(--tile-guide-sub)',
@@ -379,7 +289,7 @@ export function TodoListView({
                 type="button"
                 onClick={() => removeItem(item.id)}
                 aria-label="Διαγραφή εργασίας"
-                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer"
+                className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 cursor-pointer"
                 style={{ color: 'var(--text-muted)' }}
               >
                 <Trash2 className="w-4 h-4" aria-hidden="true" />

@@ -3,7 +3,10 @@ import { SURVEY_QUESTIONS, type AppView } from './types/accessibility';
 import { useAccessibilityProfile } from './hooks/useAccessibilityProfile';
 import { MitosBottomDock, MitosTopBar } from './components/MitosChrome';
 import { AudioSupportPromptView } from './components/AudioSupportPromptView';
-import { OnboardingSetupView } from './components/OnboardingSetupView';
+import {
+  OnboardingSetupView,
+  type OnboardingStepNumber,
+} from './components/OnboardingSetupView';
 import { PersonalizationSurveyView } from './components/PersonalizationSurveyView';
 import { PersonaliseView } from './components/PersonaliseView';
 import { PrivacyDataView } from './components/PrivacyDataView';
@@ -13,7 +16,12 @@ import { ReadAdaptView } from './components/ReadAdaptView';
 import { LostPriorityView } from './components/LostPriorityView';
 import { TodoListView } from './components/TodoListView';
 import { BuddyView } from './components/BuddyView';
+import { LiftMeUpView } from './components/LiftMeUpView';
 import { VoiceoverBar } from './components/VoiceoverBar';
+import { clearClientAiCache } from './utils/apiClient';
+import { clearAacSymbolCache } from './utils/aacSymbols';
+import { clearAllCustomAacSymbols } from './utils/customAacStore';
+import { eraseHfaProfile, syncHfaConsent } from './utils/hfaClient';
 
 const VIEW_LABELS: Record<AppView, string> = {
   home: 'Αρχική οθόνη Μίτος',
@@ -25,41 +33,55 @@ const VIEW_LABELS: Record<AppView, string> = {
   personalise: 'Εξατομίκευση Εμπειρίας',
   privacy: 'Απόρρητο και Δεδομένα',
   survey: 'Ερωτηματολόγιο Εξατομίκευσης',
+  'lift-me-up': 'Δώσε μου ώθηση',
 };
 
 export default function App() {
-  const { profile, updateProfile, resetProfile, clearSessionData } = useAccessibilityProfile();
+  const { profile, updateProfile, resetProfile, clearSessionData, signOutAccount } =
+    useAccessibilityProfile();
   const [activeView, setActiveView] = useState<AppView>('home');
   const [personalisePage, setPersonalisePage] = useState<1 | 2>(1);
   const [surveyBadge, setSurveyBadge] = useState<string>(
     `Ερώτηση 1 από ${SURVEY_QUESTIONS.length}`
   );
   const [guideInitialTask, setGuideInitialTask] = useState<string | undefined>(undefined);
+  const [onboardingSetupStep, setOnboardingSetupStep] = useState<OnboardingStepNumber>(1);
 
-  // Start at the audio-support prompt ("Θες ηχητική υποστήριξη?") whenever the app opens
+  // Skip onboarding straight to home when user created a profile with "Remember me" enabled
   const [onboardingStage, setOnboardingStage] = useState<
     'audio-prompt' | 'setup' | 'survey' | 'done'
-  >('audio-prompt');
+  >(() =>
+    profile.account && profile.rememberMe && profile.hasCompletedSetup ? 'done' : 'audio-prompt'
+  );
 
-  // Global accessible Screen Flash visual alert overlay
-  const [flashActive, setFlashActive] = useState(false);
-  const flashTimerRef = useRef<number | null>(null);
+  // Global gentle non-flashing visual notification banner (opt-in, photosensitivity-safe)
+  const [visualNoticeActive, setVisualNoticeActive] = useState(false);
+  const visualNoticeTimerRef = useRef<number | null>(null);
 
-  const triggerScreenFlash = useCallback(() => {
-    if (flashTimerRef.current) {
-      window.clearTimeout(flashTimerRef.current);
+  const triggerGentleVisualNotice = useCallback(() => {
+    if (visualNoticeTimerRef.current) {
+      window.clearTimeout(visualNoticeTimerRef.current);
     }
-    setFlashActive(true);
-    flashTimerRef.current = window.setTimeout(() => {
-      setFlashActive(false);
-    }, 1250);
+    setVisualNoticeActive(true);
+    visualNoticeTimerRef.current = window.setTimeout(() => {
+      setVisualNoticeActive(false);
+    }, 3400);
   }, []);
 
   useEffect(() => {
     return () => {
-      if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+      if (visualNoticeTimerRef.current) window.clearTimeout(visualNoticeTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    void syncHfaConsent(profile);
+  }, [
+    profile.hfaLearningConsent,
+    profile.hfaRawTextConsent,
+    profile.localOnlyMode,
+    profile.hfaEligibleFields,
+  ]);
 
   const handleFinishOnboarding = useCallback(() => {
     updateProfile({ hasCompletedSetup: true });
@@ -67,10 +89,33 @@ export default function App() {
     setActiveView('home');
   }, [updateProfile]);
 
+  const handleClearSessionData = useCallback(() => {
+    clearSessionData();
+    clearClientAiCache();
+    clearAacSymbolCache();
+    void clearAllCustomAacSymbols();
+  }, [clearSessionData]);
+
+  const handleReturnToProfileStep = useCallback(() => {
+    setOnboardingSetupStep(4);
+    setOnboardingStage('setup');
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    signOutAccount();
+    setOnboardingSetupStep(4);
+    setOnboardingStage('setup');
+  }, [signOutAccount]);
+
   const handleResetAll = useCallback(() => {
+    void eraseHfaProfile();
     resetProfile();
+    clearClientAiCache();
+    clearAacSymbolCache();
+    void clearAllCustomAacSymbols();
     setPersonalisePage(1);
     setActiveView('home');
+    setOnboardingSetupStep(1);
     setOnboardingStage('audio-prompt');
   }, [resetProfile]);
 
@@ -152,19 +197,37 @@ export default function App() {
         Μετάβαση στο κύριο περιεχόμενο
       </a>
 
-      {/* Gentle Visual Screen Flash Overlay (for Sensory Alert #2) */}
-      {flashActive && (
+      {/* Gentle Non-Flashing Visual Notification Banner (opt-in, WCAG 2.3.1 safe) */}
+      {visualNoticeActive && (
         <div
-          aria-hidden="true"
-          className="mitos-screen-flash-overlay pointer-events-none fixed inset-0 z-50 border-[10px]"
+          role="status"
+          aria-live="polite"
+          className="mitos-gentle-visual-notice fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md px-4 py-3 rounded-[20px] border-2 shadow-lg flex items-center justify-between gap-3"
           style={{
+            backgroundColor: 'var(--tile-guide-bg)',
             borderColor: 'var(--tile-guide-sub)',
-            backgroundColor: 'rgba(228, 238, 220, 0.32)',
+            color: 'var(--tile-guide-sub)',
           }}
-        />
+        >
+          <span className="text-sm font-extrabold font-display">
+            Ο χρόνος ολοκληρώθηκε — Ήπια οπτική ειδοποίηση
+          </span>
+          <button
+            type="button"
+            onClick={() => setVisualNoticeActive(false)}
+            aria-label="Κλείσιμο οπτικής ειδοποίησης"
+            className="min-h-[44px] px-3 rounded-full text-xs font-extrabold cursor-pointer shrink-0"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              color: 'var(--brand-ink)',
+            }}
+          >
+            Εντάξει
+          </button>
+        </div>
       )}
 
-      {!isOnboarding && (
+      {!isOnboarding && activeView !== 'lift-me-up' && (
         <MitosTopBar
           activeView={activeView}
           centerBadge={topBarCenterBadge}
@@ -195,11 +258,27 @@ export default function App() {
         {onboardingStage === 'audio-prompt' && (
           <AudioSupportPromptView
             onChooseYes={() => {
-              updateProfile({ autoReadAloud: true });
+              updateProfile({
+                autoReadAloud: true,
+                difficulties: [],
+                fontScale: 1,
+                languageLevel: 'clear',
+                colorBlindSupport: false,
+                easyReading: false,
+              });
+              setOnboardingSetupStep(1);
               setOnboardingStage('setup');
             }}
             onChooseNo={() => {
-              updateProfile({ autoReadAloud: false });
+              updateProfile({
+                autoReadAloud: false,
+                difficulties: [],
+                fontScale: 1,
+                languageLevel: 'clear',
+                colorBlindSupport: false,
+                easyReading: false,
+              });
+              setOnboardingSetupStep(1);
               setOnboardingStage('setup');
             }}
           />
@@ -208,6 +287,7 @@ export default function App() {
         {onboardingStage === 'setup' && (
           <OnboardingSetupView
             profile={profile}
+            initialStep={onboardingSetupStep}
             onUpdate={updateProfile}
             onFinish={handleFinishOnboarding}
             onStartSurvey={() => setOnboardingStage('survey')}
@@ -219,21 +299,21 @@ export default function App() {
             profile={profile}
             onUpdate={updateProfile}
             showOwnHeader
-            onComplete={handleFinishOnboarding}
-            onExitLater={handleFinishOnboarding}
+            onComplete={handleReturnToProfileStep}
+            onExitLater={handleReturnToProfileStep}
           />
         )}
 
         {onboardingStage === 'done' && (
           <>
-            {activeView === 'home' && <HomeView onNavigate={setActiveView} />}
+            {activeView === 'home' && <HomeView profile={profile} onNavigate={setActiveView} />}
 
             {activeView === 'start' && (
               <StartTaskView
                 profile={profile}
                 initialDescription={guideInitialTask}
                 onConsumeInitialDescription={handleConsumeGuideTask}
-                onTriggerScreenFlash={triggerScreenFlash}
+                onTriggerScreenFlash={triggerGentleVisualNotice}
                 onBackHome={() => setActiveView('home')}
               />
             )}
@@ -241,6 +321,7 @@ export default function App() {
             {activeView === 'read' && (
               <ReadAdaptView
                 profile={profile}
+                onTriggerScreenFlash={triggerGentleVisualNotice}
                 onBackHome={() => setActiveView('home')}
               />
             )}
@@ -248,7 +329,9 @@ export default function App() {
             {activeView === 'lost' && (
               <LostPriorityView
                 profile={profile}
+                onUpdateProfile={updateProfile}
                 onGuideTask={handleGuideTaskFromOtherView}
+                onTriggerScreenFlash={triggerGentleVisualNotice}
                 onBackHome={() => setActiveView('home')}
               />
             )}
@@ -257,12 +340,20 @@ export default function App() {
               <TodoListView
                 profile={profile}
                 onGuideTask={handleGuideTaskFromOtherView}
-                onTriggerScreenFlash={triggerScreenFlash}
+                onTriggerScreenFlash={triggerGentleVisualNotice}
               />
             )}
 
             {activeView === 'buddy' && (
               <BuddyView
+                profile={profile}
+                onUpdateProfile={updateProfile}
+                onBackHome={() => setActiveView('home')}
+              />
+            )}
+
+            {activeView === 'lift-me-up' && (
+              <LiftMeUpView
                 profile={profile}
                 onUpdateProfile={updateProfile}
                 onBackHome={() => setActiveView('home')}
@@ -276,7 +367,9 @@ export default function App() {
                 onPageChange={setPersonalisePage}
                 onUpdate={updateProfile}
                 onOpenSurvey={() => setActiveView('survey')}
-                onTriggerScreenFlash={triggerScreenFlash}
+                onOpenProfileCreation={handleReturnToProfileStep}
+                onSignOut={handleSignOut}
+                onTriggerScreenFlash={triggerGentleVisualNotice}
                 onFinish={() => setActiveView('home')}
               />
             )}
@@ -301,7 +394,7 @@ export default function App() {
               <PrivacyDataView
                 profile={profile}
                 onUpdate={updateProfile}
-                onClearSessionData={clearSessionData}
+                onClearSessionData={handleClearSessionData}
                 onResetAll={handleResetAll}
                 onDone={() => setActiveView('home')}
               />

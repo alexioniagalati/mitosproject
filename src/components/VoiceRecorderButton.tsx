@@ -1,7 +1,46 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Mic, Square, Loader2 } from 'lucide-react';
 import { blobToBase64 } from '../utils/mediaHelpers';
 import { transcribeAudioApi } from '../utils/apiClient';
+
+interface BrowserSpeechRecognitionEvent {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: {
+      isFinal: boolean;
+      0: { transcript: string };
+    };
+  };
+}
+
+interface BrowserSpeechRecognitionErrorEvent {
+  error: string;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onstart: (() => void) | null;
+  onend: (() => void) | null;
+  onerror: ((ev: BrowserSpeechRecognitionErrorEvent) => void) | null;
+  onresult: ((ev: BrowserSpeechRecognitionEvent) => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type BrowserSpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
+function getSpeechRecognitionCtor(): BrowserSpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: BrowserSpeechRecognitionCtor;
+    webkitSpeechRecognition?: BrowserSpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition || w.webkitSpeechRecognition || null;
+}
 
 interface VoiceRecorderButtonProps {
   onTranscript: (text: string) => void;
@@ -19,20 +58,63 @@ export function VoiceRecorderButton({
   onError,
 }: VoiceRecorderButtonProps) {
   const [status, setStatus] = useState<'idle' | 'recording' | 'transcribing'>('idle');
+
+  // Primary zero-credit browser Web Speech API refs
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const speechFinalRef = useRef<string>('');
+  const speechInterimRef = useRef<string>('');
+  const speechFallbackTriggeredRef = useRef<boolean>(false);
+
+  // Seamless fallback MediaRecorder + Gemini transcription refs
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
 
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.onresult = null;
+          recognitionRef.current.onend = null;
+          recognitionRef.current.onerror = null;
+          recognitionRef.current.abort();
+        } catch {
+          // ignore
+        }
+        recognitionRef.current = null;
+      }
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, []);
+
   const stopRecording = () => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        recognitionRef.current = null;
+        setStatus('idle');
+      }
+      return;
+    }
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       recorderRef.current.stop();
     }
   };
 
-  const startRecording = async () => {
+  const startMediaRecorderFallback = async () => {
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         onError?.('Ο περιηγητής δεν υποστηρίζει πρόσβαση σε μικρόφωνο.');
+        setStatus('idle');
         return;
       }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -58,6 +140,7 @@ export function VoiceRecorderButton({
       recorder.onstop = async () => {
         streamRef.current?.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
+        recorderRef.current = null;
         const mimeType = recorder.mimeType || 'audio/webm';
         const blob = new Blob(chunksRef.current, { type: mimeType });
         if (blob.size < 250) {
@@ -90,11 +173,100 @@ export function VoiceRecorderButton({
     }
   };
 
+  const startRecording = async () => {
+    const SpeechRecCtor = getSpeechRecognitionCtor();
+
+    // Primary path: Free browser-native Greek SpeechRecognition (0 AI credits, instant)
+    if (SpeechRecCtor) {
+      try {
+        const rec = new SpeechRecCtor();
+        rec.lang = 'el-GR';
+        rec.continuous = true;
+        rec.interimResults = true;
+
+        speechFinalRef.current = '';
+        speechInterimRef.current = '';
+        speechFallbackTriggeredRef.current = false;
+
+        rec.onstart = () => {
+          setStatus('recording');
+        };
+
+        rec.onresult = (event) => {
+          let interim = '';
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const res = event.results[i];
+            const piece = (res[0]?.transcript || '').trim();
+            if (!piece) continue;
+            if (res.isFinal) {
+              speechFinalRef.current = `${speechFinalRef.current} ${piece}`.trim();
+            } else {
+              interim = `${interim} ${piece}`.trim();
+            }
+          }
+          speechInterimRef.current = interim;
+        };
+
+        rec.onerror = (ev) => {
+          if (ev.error === 'not-allowed') {
+            recognitionRef.current = null;
+            setStatus('idle');
+            onError?.('Δεν δόθηκε άδεια μικροφώνου. Μπορείς να πληκτρολογήσεις κανονικά.');
+            return;
+          }
+          if (ev.error === 'no-speech' || ev.error === 'aborted') {
+            return;
+          }
+          // Non-permission browser speech error (e.g., network/service-not-allowed/language-not-supported):
+          // seamlessly fall back to MediaRecorder + server transcription
+          const alreadyCaptured = `${speechFinalRef.current} ${speechInterimRef.current}`.trim();
+          if (!alreadyCaptured && !speechFallbackTriggeredRef.current) {
+            speechFallbackTriggeredRef.current = true;
+            try {
+              rec.onend = null;
+              rec.abort();
+            } catch {
+              // ignore
+            }
+            recognitionRef.current = null;
+            void startMediaRecorderFallback();
+          }
+        };
+
+        rec.onend = () => {
+          if (speechFallbackTriggeredRef.current) return;
+          recognitionRef.current = null;
+          const combined = `${speechFinalRef.current} ${speechInterimRef.current}`
+            .replace(/\s+/g, ' ')
+            .trim();
+          speechFinalRef.current = '';
+          speechInterimRef.current = '';
+          setStatus('idle');
+          if (combined) {
+            onTranscript(combined);
+          } else {
+            onError?.('Δεν ακούστηκε καθαρή ομιλία. Δοκίμασε ξανά πιο κοντά στο μικρόφωνο.');
+          }
+        };
+
+        recognitionRef.current = rec;
+        rec.start();
+        setStatus('recording');
+        return;
+      } catch {
+        recognitionRef.current = null;
+        // Fall through cleanly to MediaRecorder fallback
+      }
+    }
+
+    await startMediaRecorderFallback();
+  };
+
   const handleClick = () => {
     if (status === 'recording') {
       stopRecording();
     } else if (status === 'idle') {
-      startRecording();
+      void startRecording();
     }
   };
 

@@ -2,7 +2,7 @@ import { PROFILE_STORAGE_KEY } from '../hooks/useAccessibilityProfile';
 import type { AccessibilityProfile } from '../types/accessibility';
 
 export const VOICEOVER_INTRO_MESSAGE =
-  'Από εδώ και πέρα, θα σου διαβάζω όλα τα κουμπιά. Αν θες να πατήσω ένα κουμπί, πες το όνομα του και μετά πες ΣΤΟΠ.';
+  'Θα σου διαβάζω μόνο τα κουμπιά. Πες το όνομα ενός κουμπιού και μετά ΣΤΟΠ.';
 
 export interface SpeakOptions {
   rate?: number;
@@ -465,47 +465,68 @@ export function speakGreek(text: string, options: SpeakOptions = {}): boolean {
 }
 
 /**
- * Extracts a clear pure-Greek screen-reader summary from the rendered #main-content container,
- * always listing the visible buttons on the screen so the user can say any button name + "ΣΤΟΠ".
+ * Extracts a short, clean Greek label from a single clickable button/control,
+ * ignoring secondary descriptions/subtitles inside large tiles so speech stays simple.
  */
-export function extractPageSummary(container: HTMLElement | null, includeParagraphs = false): string {
+export function getClickableButtonLabel(el: HTMLElement): string {
+  const ariaLabel = el.getAttribute('aria-label')?.trim();
+  if (ariaLabel) {
+    return toPureGreekSpeech(ariaLabel).slice(0, 60);
+  }
+
+  // Prefer the primary title inside multi-line tile/card buttons instead of reading long subtitles
+  const primaryTitleEl = el.querySelector(
+    'h1, h2, h3, .font-display, [data-button-title="true"]'
+  ) as HTMLElement | null;
+
+  const rawText = (
+    primaryTitleEl?.textContent ||
+    el.textContent ||
+    ''
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!rawText) return '';
+
+  // Keep only the first concise line/sentence if a button contains extra helper text
+  const concise = rawText.length > 55 ? rawText.split(/[.·—\n]/)[0].trim() : rawText;
+  return toPureGreekSpeech(concise).slice(0, 60);
+}
+
+/**
+ * Extracts ONLY the visible, enabled clickable buttons from the current page
+ * so text-to-speech stays ultra-simple, calm, and focused on actionable choices.
+ */
+export function extractPageSummary(container: HTMLElement | null, _includeParagraphs = false): string {
   if (!container) return '';
 
-  const parts: string[] = [];
   const seen = new Set<string>();
+  const labels: string[] = [];
 
-  const pushUnique = (raw?: string | null) => {
-    const clean = toPureGreekSpeech(raw || '');
-    if (!clean || clean.length < 2) return;
-    if (seen.has(clean)) return;
-    seen.add(clean);
-    parts.push(clean);
-  };
-
-  container.querySelectorAll('h1, h2').forEach((el) => {
-    pushUnique(el.textContent);
-  });
-
-  if (includeParagraphs) {
-    const paragraphs = Array.from(
-      container.querySelectorAll('article p, section > p, [aria-live="polite"] p')
-    );
-    for (const p of paragraphs.slice(0, 3)) {
-      pushUnique(p.textContent);
-    }
-  }
-
-  const buttons = Array.from(container.querySelectorAll('button, [role="tab"], [role="switch"]'))
-    .filter((btn) => !(btn as HTMLButtonElement).disabled && (btn as HTMLElement).offsetParent !== null)
-    .map((btn) =>
-      toPureGreekSpeech(btn.textContent?.trim() || btn.getAttribute('aria-label') || '')
+  const clickableEls = Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'button, a[href], [role="button"], [role="tab"], [role="switch"]'
     )
-    .filter((label) => label.length >= 2 && label.length <= 60 && !seen.has(label));
+  );
 
-  if (buttons.length > 0) {
-    const uniqueButtons = Array.from(new Set(buttons)).slice(0, 12);
-    parts.push(`Κουμπιά: ${uniqueButtons.join(', ')}.`);
+  for (const el of clickableEls) {
+    if (el.closest('[data-voiceover-bar="true"]')) continue;
+    if ((el as HTMLButtonElement).disabled) continue;
+    if (el.getAttribute('aria-disabled') === 'true') continue;
+    if (el.offsetParent === null) continue;
+
+    const label = getClickableButtonLabel(el);
+    if (!label || label.length < 2) continue;
+
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    labels.push(label);
+
+    if (labels.length >= 12) break;
   }
 
-  return parts.join('. ').slice(0, includeParagraphs ? 800 : 520);
+  if (labels.length === 0) return '';
+  return `${labels.join('. ')}.`;
 }

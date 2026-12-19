@@ -4,7 +4,6 @@ import {
   Square,
   RotateCcw,
   Captions,
-  MousePointerClick,
   Gauge,
   Mic,
   MicOff,
@@ -15,6 +14,7 @@ import type { AppView, VisualTheme } from '../types/accessibility';
 import {
   VOICEOVER_INTRO_MESSAGE,
   extractPageSummary,
+  getClickableButtonLabel,
   speakGreek,
   stopVoiceover,
   toPureGreekSpeech,
@@ -89,7 +89,6 @@ export function VoiceoverBar({
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [captionText, setCaptionText] = useState<string>('');
   const [slowRate, setSlowRate] = useState<boolean>(false);
-  const [announceControls, setAnnounceControls] = useState<boolean>(true);
 
   // Hands-free Voice Navigation Mic State ("<εντολή> ΣΤΟΠ")
   const [micEnabled, setMicEnabled] = useState<boolean>(true);
@@ -185,16 +184,18 @@ export function VoiceoverBar({
   );
 
   const readCurrentPage = useCallback(
-    (includeParagraphs = false, withIntro = false) => {
+    (_includeParagraphs = false, withIntro = false) => {
       const mainEl = document.getElementById('main-content');
-      const summary = extractPageSummary(mainEl, includeParagraphs);
-      const pageText = summary
-        ? `${pageLabel}. ${summary}`
-        : `Βρίσκεσαι στη σελίδα: ${pageLabel}.`;
-      const fullText = withIntro ? `${VOICEOVER_INTRO_MESSAGE} ${pageText}` : pageText;
+      const buttonsOnly = extractPageSummary(mainEl, false);
+      if (!buttonsOnly && !withIntro) return;
+      const fullText = withIntro
+        ? buttonsOnly
+          ? `${VOICEOVER_INTRO_MESSAGE} ${buttonsOnly}`
+          : VOICEOVER_INTRO_MESSAGE
+        : buttonsOnly;
       speakAndCaption(fullText);
     },
-    [pageLabel, speakAndCaption]
+    [speakAndCaption]
   );
 
   const commandHandlersRef = useRef({
@@ -427,37 +428,25 @@ export function VoiceoverBar({
     };
   }, [stopMic]);
 
-  // Announce manually focused or clicked interactive controls across EVERY page
+  // Announce ONLY manually clicked clickable buttons across EVERY page
   useEffect(() => {
-    if (!enabled || !announceControls) return;
+    if (!enabled) return;
 
     const extractControlLabel = (target: EventTarget | null): string | null => {
       if (!(target instanceof HTMLElement)) return null;
       if (target.closest('[data-voiceover-bar="true"]')) return null;
 
       const interactive = target.closest(
-        'button, a, input, textarea, [role="switch"], [role="tab"]'
+        'button, a[href], [role="button"], [role="switch"], [role="tab"]'
       ) as HTMLElement | null;
       if (!interactive) return null;
+      if ((interactive as HTMLButtonElement).disabled) return null;
+      if (interactive.getAttribute('aria-disabled') === 'true') return null;
 
-      const ariaLabel = interactive.getAttribute('aria-label');
-      const ariaPressed = interactive.getAttribute('aria-pressed');
-      const ariaChecked = interactive.getAttribute('aria-checked');
-      const placeholder = interactive.getAttribute('placeholder');
-      const rawText = (ariaLabel || interactive.textContent || placeholder || '')
-        .replace(/\s+/g, ' ')
-        .trim();
+      const label = getClickableButtonLabel(interactive);
+      if (!label || label.length < 2) return null;
 
-      if (!rawText || rawText.length > 110) return null;
-
-      const stateSuffix =
-        ariaPressed === 'true' || ariaChecked === 'true'
-          ? ' — ενεργό'
-          : ariaPressed === 'false' || ariaChecked === 'false'
-          ? ' — ανενεργό'
-          : '';
-
-      return `${rawText}${stateSuffix}`;
+      return label;
     };
 
     const handleClick = (e: MouseEvent) => {
@@ -483,7 +472,7 @@ export function VoiceoverBar({
       }
       document.removeEventListener('click', handleClick, true);
     };
-  }, [enabled, announceControls, speakAndCaption]);
+  }, [enabled, speakAndCaption]);
 
   if (!enabled) return null;
 
@@ -520,7 +509,7 @@ export function VoiceoverBar({
               className="text-xs font-extrabold uppercase tracking-wide font-display"
               style={{ color: 'var(--brand-ink)' }}
             >
-              Φωνητική Ανάγνωση & Εντολές
+              Ανάγνωση Κουμπιών
             </span>
           </div>
 
@@ -544,7 +533,7 @@ export function VoiceoverBar({
                 }
               }}
               aria-pressed={micEnabled}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-extrabold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] rounded-full text-xs font-extrabold cursor-pointer"
               style={{
                 backgroundColor: micListening
                   ? 'var(--action-sage)'
@@ -560,11 +549,11 @@ export function VoiceoverBar({
             >
               {micEnabled ? (
                 <Mic
-                  className={`w-3.5 h-3.5 ${micListening ? 'animate-pulse' : ''}`}
+                  className={`w-4 h-4 ${micListening ? 'animate-pulse' : ''}`}
                   aria-hidden="true"
                 />
               ) : (
-                <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
+                <MicOff className="w-4 h-4" aria-hidden="true" />
               )}
               <span>
                 {micListening
@@ -588,42 +577,46 @@ export function VoiceoverBar({
                     window.setTimeout(() => startMicRef.current(), 200);
                   }
                 }}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-extrabold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] rounded-full text-xs font-extrabold cursor-pointer"
                 style={{
                   backgroundColor: 'var(--status-alert-bg)',
                   color: 'var(--status-alert)',
                 }}
               >
-                <Square className="w-3 h-3" aria-hidden="true" />
+                <Square className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Παύση</span>
               </button>
             ) : (
               <button
                 type="button"
-                onClick={() => readCurrentPage(true, false)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-extrabold cursor-pointer"
+                onClick={() => readCurrentPage(false, false)}
+                className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] rounded-full text-xs font-extrabold cursor-pointer"
                 style={{
                   backgroundColor: 'var(--accent-primary)',
                   color: 'var(--accent-text)',
                 }}
               >
-                <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Διάβασε</span>
+                <Volume2 className="w-4 h-4" aria-hidden="true" />
+                <span>Άκουσε</span>
               </button>
             )}
 
             <button
               type="button"
-              onClick={() => speakAndCaption(lastSpokenRef.current || pageLabel)}
+              onClick={() =>
+                lastSpokenRef.current
+                  ? speakAndCaption(lastSpokenRef.current)
+                  : readCurrentPage(false, false)
+              }
               aria-label="Επανάληψη φωνητικής ανάγνωσης"
               title="Επανάληψη"
-              className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer"
+              className="w-11 h-11 rounded-full flex items-center justify-center cursor-pointer"
               style={{
                 backgroundColor: 'var(--bg-subtle)',
                 color: 'var(--text-primary)',
               }}
             >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
             </button>
 
             <button
@@ -631,29 +624,14 @@ export function VoiceoverBar({
               onClick={() => setSlowRate((v) => !v)}
               aria-pressed={slowRate}
               title="Ταχύτητα ομιλίας"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] rounded-full text-xs font-bold cursor-pointer"
               style={{
                 backgroundColor: slowRate ? 'var(--tile-study-bg)' : 'var(--bg-subtle)',
                 color: slowRate ? 'var(--tile-study-sub)' : 'var(--text-secondary)',
               }}
             >
-              <Gauge className="w-3 h-3" aria-hidden="true" />
+              <Gauge className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{slowRate ? 'Αργά' : 'Κανονικά'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setAnnounceControls((v) => !v)}
-              aria-pressed={announceControls}
-              title="Ανάγνωση κουμπιών στο πάτημα"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold cursor-pointer"
-              style={{
-                backgroundColor: announceControls ? 'var(--tile-guide-bg)' : 'var(--bg-subtle)',
-                color: announceControls ? 'var(--tile-guide-sub)' : 'var(--text-secondary)',
-              }}
-            >
-              <MousePointerClick className="w-3 h-3" aria-hidden="true" />
-              <span>Κουμπιά</span>
             </button>
 
             <button
@@ -665,13 +643,13 @@ export function VoiceoverBar({
               }}
               aria-label="Απενεργοποίηση φωνητικής ανάγνωσης"
               title="Απενεργοποίηση"
-              className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
+              className="w-11 h-11 rounded-full flex items-center justify-center cursor-pointer"
               style={{
                 backgroundColor: 'var(--bg-subtle)',
-                color: 'var(--text-muted)',
+                color: 'var(--text-secondary)',
               }}
             >
-              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -686,7 +664,7 @@ export function VoiceoverBar({
             color: 'var(--text-primary)',
           }}
         >
-          <div>{captionText || `Σελίδα: ${pageLabel}`}</div>
+          <div>{captionText || 'Πάτησε «Άκουσε» για να ακούσεις τα κουμπιά.'}</div>
 
           {liveBuffer && (
             <div
@@ -699,17 +677,17 @@ export function VoiceoverBar({
               <span className="text-xs font-extrabold">
                 Εντολή: «{liveBuffer}» — πες «ΣΤΟΠ»
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => runBufferedCommand(liveBuffer)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 min-h-[44px] rounded-full text-xs font-extrabold cursor-pointer"
                   style={{
                     backgroundColor: 'var(--tile-guide-sub)',
                     color: '#ffffff',
                   }}
                 >
-                  <Check className="w-3 h-3" aria-hidden="true" />
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Εκτέλεση</span>
                 </button>
                 <button
@@ -719,7 +697,7 @@ export function VoiceoverBar({
                     setLiveBuffer('');
                   }}
                   aria-label="Καθαρισμός εντολής"
-                  className="px-2 py-1 rounded-full text-[11px] font-bold cursor-pointer"
+                  className="px-3.5 min-h-[44px] rounded-full text-xs font-bold cursor-pointer"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     color: 'var(--text-secondary)',
@@ -744,8 +722,7 @@ export function VoiceoverBar({
           </p>
         ) : (
           <p className="text-[11px] px-1" style={{ color: 'var(--text-muted)' }}>
-            Πες την εντολή σου και τελείωσε με <strong>«ΣΤΟΠ»</strong> (π.χ. «Πάτησε Συνέχεια
-            ΣΤΟΠ», «Καθοδήγησέ με ΣΤΟΠ», «Εξήγηση ΣΤΟΠ», «Πίσω ΣΤΟΠ»).
+            Πες το όνομα ενός κουμπιού και μετά <strong>«ΣΤΟΠ»</strong>.
           </p>
         )}
       </div>

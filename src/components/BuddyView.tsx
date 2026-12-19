@@ -19,6 +19,7 @@ import {
   Upload,
   X,
   MessageCircle,
+  Palette,
 } from 'lucide-react';
 import type {
   AccessibilityProfile,
@@ -30,6 +31,7 @@ import type {
 import { buildInspectedColor } from '../utils/colorTools';
 import {
   blobToBase64,
+  captureVideoFrameToMedia,
   fileToEncodedMedia,
   urlToEncodedImage,
   type EncodedMedia,
@@ -39,12 +41,52 @@ import {
   createFrictionReportApi,
   transcribeAudioApi,
 } from '../utils/apiClient';
+import {
+  notifyBuddyHelpful,
+  notifyFrictionReported,
+} from '../utils/hfaClient';
 import { VoiceRecorderButton } from './VoiceRecorderButton';
 import { ReadAloudButton } from './ReadAloudButton';
-import { MitosBuddyMascot } from './MitosIcons';
+import { CustomizableBuddyAvatar } from './CustomizableBuddyAvatar';
+import { CustomizeBuddySection } from './CustomizeBuddySection';
 
 const DEMO_PORTAL_IMAGE = '/src/assets/images/demo_portal_screen_1795857334585.jpg';
 const FRICTION_STORAGE_KEY = 'vima_friction_reports_v1';
+
+interface LiveCaptionRecognitionEvent {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: {
+      isFinal: boolean;
+      0: { transcript: string };
+    };
+  };
+}
+
+interface LiveCaptionRecognition {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onstart: (() => void) | null;
+  onend: (() => void) | null;
+  onerror: ((ev: { error: string }) => void) | null;
+  onresult: ((ev: LiveCaptionRecognitionEvent) => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type LiveCaptionRecognitionCtor = new () => LiveCaptionRecognition;
+
+function getLiveSpeechRecognitionCtor(): LiveCaptionRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: LiveCaptionRecognitionCtor;
+    webkitSpeechRecognition?: LiveCaptionRecognitionCtor;
+  };
+  return w.SpeechRecognition || w.webkitSpeechRecognition || null;
+}
 
 interface BuddyViewProps {
   profile: AccessibilityProfile;
@@ -52,7 +94,9 @@ interface BuddyViewProps {
   onBackHome: () => void;
 }
 
-export function BuddyView({ profile }: BuddyViewProps) {
+export function BuddyView({ profile, onUpdateProfile }: BuddyViewProps) {
+  const [showCustomizer, setShowCustomizer] = useState(false);
+  const [savedBuddyNotice, setSavedBuddyNotice] = useState(false);
   const [mode, setMode] = useState<BuddyMode>('general');
   const [openTool, setOpenTool] = useState<'none' | 'screen' | 'captions' | 'friction' | 'history'>('none');
   const [screenMedia, setScreenMedia] = useState<EncodedMedia | null>(null);
@@ -74,11 +118,15 @@ export function BuddyView({ profile }: BuddyViewProps) {
   const [chatInput, setChatInput] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ratedAssistantIds, setRatedAssistantIds] = useState<Record<string, boolean>>({});
 
   // Live Captions state
   const [captionsActive, setCaptionsActive] = useState(false);
   const [captionLines, setCaptionLines] = useState<Array<{ time: string; text: string }>>([]);
   const [captionStatus, setCaptionStatus] = useState<string>('');
+  const captionsActiveRef = useRef<boolean>(false);
+  const captionRecognitionRef = useRef<LiveCaptionRecognition | null>(null);
+  const captionRestartTimerRef = useRef<number | null>(null);
   const captionStreamRef = useRef<MediaStream | null>(null);
   const captionIntervalRef = useRef<number | null>(null);
   const activeCaptionRecorderRef = useRef<MediaRecorder | null>(null);
@@ -142,6 +190,17 @@ export function BuddyView({ profile }: BuddyViewProps) {
 
   useEffect(() => {
     return () => {
+      captionsActiveRef.current = false;
+      if (captionRestartTimerRef.current) window.clearTimeout(captionRestartTimerRef.current);
+      if (captionRecognitionRef.current) {
+        try {
+          captionRecognitionRef.current.onend = null;
+          captionRecognitionRef.current.abort();
+        } catch {
+          // ignore
+        }
+        captionRecognitionRef.current = null;
+      }
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
       captionStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -257,19 +316,9 @@ export function BuddyView({ profile }: BuddyViewProps) {
   const captureFromLiveScreen = () => {
     const video = videoRef.current;
     if (!video || !video.videoWidth) return;
-    const tempCanvas = document.createElement('canvas');
-    tempCanvas.width = Math.min(video.videoWidth, 1400);
-    tempCanvas.height = Math.round((video.videoHeight / video.videoWidth) * tempCanvas.width);
-    const ctx = tempCanvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(video, 0, 0, tempCanvas.width, tempCanvas.height);
-    const dataUrl = tempCanvas.toDataURL('image/jpeg', 0.86);
-    setScreenMedia({
-      base64: dataUrl.split(',')[1] || '',
-      mimeType: 'image/jpeg',
-      previewUrl: dataUrl,
-      name: 'Στιγμιότυπο ζωντανής οθόνης',
-    });
+    const captured = captureVideoFrameToMedia(video, 'Στιγμιότυπο ζωντανής οθόνης', 'document');
+    if (!captured) return;
+    setScreenMedia(captured);
     setInspectedColor(null);
   };
 
@@ -280,7 +329,8 @@ export function BuddyView({ profile }: BuddyViewProps) {
     try {
       const encoded = await urlToEncodedImage(
         DEMO_PORTAL_IMAGE,
-        'Ηλεκτρονική Γραμματεία — Δήλωση Μαθημάτων'
+        'Ηλεκτρονική Γραμματεία — Δήλωση Μαθημάτων',
+        'document'
       );
       setScreenMedia(encoded);
       setInspectedColor(null);
@@ -295,7 +345,7 @@ export function BuddyView({ profile }: BuddyViewProps) {
     stopScreenShare();
     stopCamera();
     try {
-      const encoded = await fileToEncodedMedia(file);
+      const encoded = await fileToEncodedMedia(file, autoAnalyzePhoto ? 'scene' : 'document');
       const mediaWithName: EncodedMedia = autoAnalyzePhoto
         ? { ...encoded, name: 'Φωτογραφία από κάμερα' }
         : encoded;
@@ -325,21 +375,9 @@ export function BuddyView({ profile }: BuddyViewProps) {
       return;
     }
 
-    const tempCanvas = document.createElement('canvas');
-    const targetWidth = Math.min(video.videoWidth, 1400);
-    tempCanvas.width = targetWidth;
-    tempCanvas.height = Math.round((video.videoHeight / video.videoWidth) * targetWidth);
-    const ctx = tempCanvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.drawImage(video, 0, 0, tempCanvas.width, tempCanvas.height);
-    const dataUrl = tempCanvas.toDataURL('image/jpeg', 0.88);
-    const capturedMedia: EncodedMedia = {
-      base64: dataUrl.split(',')[1] || '',
-      mimeType: 'image/jpeg',
-      previewUrl: dataUrl,
-      name: 'Φωτογραφία από κάμερα',
-    };
+    const preset = mode === 'color_assist' || mode === 'step_guide' ? 'document' : 'scene';
+    const capturedMedia = captureVideoFrameToMedia(video, 'Φωτογραφία από κάμερα', preset);
+    if (!capturedMedia) return;
 
     stopCamera();
     setScreenMedia(capturedMedia);
@@ -432,8 +470,24 @@ export function BuddyView({ profile }: BuddyViewProps) {
     }
   };
 
-  // Live Captions
+  // Live Captions (Free browser Web Speech API primary, Gemini audio chunk fallback)
   const stopLiveCaptions = () => {
+    captionsActiveRef.current = false;
+    if (captionRestartTimerRef.current) {
+      window.clearTimeout(captionRestartTimerRef.current);
+      captionRestartTimerRef.current = null;
+    }
+    if (captionRecognitionRef.current) {
+      try {
+        captionRecognitionRef.current.onresult = null;
+        captionRecognitionRef.current.onend = null;
+        captionRecognitionRef.current.onerror = null;
+        captionRecognitionRef.current.abort();
+      } catch {
+        // ignore
+      }
+      captionRecognitionRef.current = null;
+    }
     if (captionIntervalRef.current) {
       window.clearInterval(captionIntervalRef.current);
       captionIntervalRef.current = null;
@@ -482,7 +536,9 @@ export function BuddyView({ profile }: BuddyViewProps) {
         } catch {
           // Non-fatal chunk error
         } finally {
-          setCaptionStatus('Ακρόαση ενεργή...');
+          if (captionsActiveRef.current) {
+            setCaptionStatus('Ακρόαση ενεργή...');
+          }
         }
       };
       recorder.start();
@@ -494,20 +550,115 @@ export function BuddyView({ profile }: BuddyViewProps) {
     }
   };
 
-  const startLiveCaptions = async () => {
-    setError(null);
+  const startLiveCaptionsFallback = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       captionStreamRef.current = stream;
+      captionsActiveRef.current = true;
       setCaptionsActive(true);
       setCaptionStatus('Ακρόαση ενεργή...');
       recordCaptionChunk(stream);
       captionIntervalRef.current = window.setInterval(() => {
-        if (captionStreamRef.current) recordCaptionChunk(captionStreamRef.current);
+        if (captionStreamRef.current && captionsActiveRef.current) {
+          recordCaptionChunk(captionStreamRef.current);
+        }
       }, 4600);
     } catch {
+      stopLiveCaptions();
       setError('Δεν δόθηκε άδεια μικροφώνου για τους ζωντανούς υπότιτλους.');
     }
+  };
+
+  const startBrowserLiveCaptions = (Ctor: LiveCaptionRecognitionCtor) => {
+    try {
+      const rec = new Ctor();
+      rec.lang = 'el-GR';
+      rec.continuous = true;
+      rec.interimResults = true;
+
+      rec.onstart = () => {
+        setCaptionStatus('Ακρόαση ενεργή...');
+      };
+
+      rec.onresult = (event) => {
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i];
+          const text = (res[0]?.transcript || '').trim();
+          if (!text) continue;
+          if (res.isFinal) {
+            setCaptionLines((prev) => [
+              {
+                time: new Date().toLocaleTimeString('el-GR', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                }),
+                text,
+              },
+              ...prev.slice(0, 14),
+            ]);
+          } else {
+            interim = `${interim} ${text}`.trim();
+          }
+        }
+        setCaptionStatus(interim ? `«${interim}»` : 'Ακρόαση ενεργή...');
+      };
+
+      rec.onerror = (ev) => {
+        if (ev.error === 'not-allowed') {
+          stopLiveCaptions();
+          setError('Δεν δόθηκε άδεια μικροφώνου για τους ζωντανούς υπότιτλους.');
+          return;
+        }
+        if (ev.error === 'no-speech' || ev.error === 'aborted') {
+          return;
+        }
+        // Fallback silently to MediaRecorder + AI transcription if browser speech service fails
+        if (captionsActiveRef.current) {
+          try {
+            rec.onend = null;
+            rec.abort();
+          } catch {
+            // ignore
+          }
+          captionRecognitionRef.current = null;
+          void startLiveCaptionsFallback();
+        }
+      };
+
+      rec.onend = () => {
+        captionRecognitionRef.current = null;
+        if (captionsActiveRef.current) {
+          captionRestartTimerRef.current = window.setTimeout(() => {
+            if (captionsActiveRef.current) {
+              startBrowserLiveCaptions(Ctor);
+            }
+          }, 250);
+        }
+      };
+
+      captionRecognitionRef.current = rec;
+      rec.start();
+    } catch {
+      captionRecognitionRef.current = null;
+      if (captionsActiveRef.current) {
+        void startLiveCaptionsFallback();
+      }
+    }
+  };
+
+  const startLiveCaptions = async () => {
+    setError(null);
+    const SpeechRecCtor = getLiveSpeechRecognitionCtor();
+    if (SpeechRecCtor) {
+      captionsActiveRef.current = true;
+      setCaptionsActive(true);
+      setCaptionStatus('Ακρόαση ενεργή...');
+      startBrowserLiveCaptions(SpeechRecCtor);
+      return;
+    }
+    await startLiveCaptionsFallback();
   };
 
   // Accessibility Friction Report
@@ -536,6 +687,7 @@ export function BuddyView({ profile }: BuddyViewProps) {
         verifiedByUser: false,
       };
       setSavedReports((prev) => [fullReport, ...prev]);
+      notifyFrictionReported();
       setBarrierDescription('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Αποτυχία σύνταξης αναφοράς.');
@@ -610,6 +762,28 @@ ${r.privacyNote}`;
     }
   };
 
+  const openBuddyCustomizer = () => {
+    stopCamera();
+    stopScreenShare();
+    setShowCustomizer(true);
+  };
+
+  if (showCustomizer) {
+    return (
+      <CustomizeBuddySection
+        initialValue={profile.buddyCustomization}
+        reduceMotion={profile.reduceMotion}
+        onBack={() => setShowCustomizer(false)}
+        onSave={(nextCustomization) => {
+          onUpdateProfile({ buddyCustomization: nextCustomization });
+          setShowCustomizer(false);
+          setSavedBuddyNotice(true);
+          window.setTimeout(() => setSavedBuddyNotice(false), 3200);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="max-w-xl mx-auto px-5 pt-2 pb-8 space-y-5">
       {/* Gallery / File Picker */}
@@ -639,17 +813,61 @@ ${r.privacyNote}`;
         }}
       />
 
-      {/* Title matching My Buddy SVG */}
-      <h1
-        className="text-3xl font-extrabold tracking-tight font-display"
-        style={{ color: 'var(--brand-ink)' }}
-      >
-        Ο Buddy μου
-      </h1>
+      {/* Title + Customize My Buddy Action */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1
+          className="text-3xl font-extrabold tracking-tight font-display"
+          style={{ color: 'var(--brand-ink)' }}
+        >
+          Ο Buddy μου
+        </h1>
+
+        <button
+          type="button"
+          onClick={openBuddyCustomizer}
+          className="min-h-[44px] px-4 py-2 rounded-full inline-flex items-center gap-2 text-xs sm:text-sm font-extrabold font-display cursor-pointer border transition-transform active:scale-[0.98] whitespace-nowrap shrink-0"
+          style={{
+            backgroundColor: 'var(--accent-soft)',
+            borderColor: 'var(--border-hairline)',
+            color: 'var(--brand-ink)',
+          }}
+        >
+          <Palette className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>Customize My Buddy</span>
+        </button>
+      </div>
+
+      {savedBuddyNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="px-4 py-2.5 rounded-2xl border text-xs sm:text-sm font-bold flex items-center gap-2"
+          style={{
+            backgroundColor: 'var(--tile-guide-bg)',
+            borderColor: 'var(--border-hairline)',
+            color: 'var(--tile-guide-sub)',
+          }}
+        >
+          <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>Η εμφάνιση του Buddy σου αποθηκεύτηκε.</span>
+        </div>
+      )}
 
       {/* Centered Buddy Mascot + White Speech Bubble */}
       <div ref={buddyReplyRef} className="flex flex-col items-center gap-3">
-        <MitosBuddyMascot size={112} className="mitos-float" />
+        <button
+          type="button"
+          onClick={openBuddyCustomizer}
+          aria-label="Άνοιγμα προσαρμογής Buddy (Customize My Buddy)"
+          title="Customize My Buddy"
+          className="rounded-full p-1 cursor-pointer transition-transform hover:scale-[1.03] active:scale-[0.98]"
+        >
+          <CustomizableBuddyAvatar
+            customization={profile.buddyCustomization}
+            size={136}
+            animate={!profile.reduceMotion}
+          />
+        </button>
 
         <div
           aria-live="polite"
@@ -721,6 +939,55 @@ ${r.privacyNote}`;
               autoPlay={profile.autoReadAloud}
               label="Ανάγνωση"
             />
+            {profile.hfaLearningConsent &&
+              !profile.localOnlyMode &&
+              latestAssistant &&
+              latestAssistant.id !== 'welcome' && (
+                <div className="inline-flex items-center gap-1.5" role="group" aria-label="Βοήθησε αυτή η απάντηση;">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      notifyBuddyHelpful(true);
+                      setRatedAssistantIds((prev) => ({ ...prev, [latestAssistant.id]: true }));
+                    }}
+                    aria-pressed={ratedAssistantIds[latestAssistant.id] === true}
+                    className="min-h-[44px] px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        ratedAssistantIds[latestAssistant.id] === true
+                          ? 'var(--tile-guide-bg)'
+                          : 'var(--bg-subtle)',
+                      color:
+                        ratedAssistantIds[latestAssistant.id] === true
+                          ? 'var(--tile-guide-sub)'
+                          : 'var(--text-secondary)',
+                    }}
+                  >
+                    Βοήθησε
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      notifyBuddyHelpful(false);
+                      setRatedAssistantIds((prev) => ({ ...prev, [latestAssistant.id]: false }));
+                    }}
+                    aria-pressed={ratedAssistantIds[latestAssistant.id] === false}
+                    className="min-h-[44px] px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        ratedAssistantIds[latestAssistant.id] === false
+                          ? 'var(--tile-study-bg)'
+                          : 'var(--bg-subtle)',
+                      color:
+                        ratedAssistantIds[latestAssistant.id] === false
+                          ? 'var(--tile-study-sub)'
+                          : 'var(--text-secondary)',
+                    }}
+                  >
+                    Όχι τόσο
+                  </button>
+                </div>
+              )}
             {messages.length > 1 && (
               <button
                 type="button"

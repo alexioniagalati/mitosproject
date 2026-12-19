@@ -9,15 +9,26 @@ import {
   Clock,
   MessageSquareHeart,
   Play,
+  UserRound,
+  Mail,
+  Phone,
+  LogOut,
+  UserPlus,
+  Shapes,
 } from 'lucide-react';
 import {
   SURVEY_QUESTIONS,
+  type AacSymbolSet,
   type AccessibilityProfile,
   type FontChoice,
   type TimerDuration,
   type VisualTheme,
 } from '../types/accessibility';
 import { playGentleChime, triggerVibration } from '../utils/sensoryAlerts';
+import { QUICK_AAC_PREVIEW_WORDS } from '../utils/aacSymbols';
+import { AacPictogram } from './AacPictogram';
+import { CustomSvgPackPanel } from './CustomSvgPackPanel';
+import { notifyGeneralFeedback } from '../utils/hfaClient';
 
 const FEEDBACK_STORAGE_KEY = 'mitos_user_feedback_v1';
 
@@ -34,6 +45,8 @@ interface PersonaliseViewProps {
   onPageChange: (page: 1 | 2) => void;
   onUpdate: (patch: Partial<AccessibilityProfile>) => void;
   onOpenSurvey: () => void;
+  onOpenProfileCreation: () => void;
+  onSignOut: () => void;
   onTriggerScreenFlash: () => void;
   onFinish: () => void;
 }
@@ -57,6 +70,38 @@ const TIMER_DURATIONS: Array<{ value: TimerDuration; label: string }> = [
   { value: 0, label: 'Ελεύθερο' },
 ];
 
+const AAC_SYMBOL_OPTIONS: Array<{
+  id: AacSymbolSet;
+  title: string;
+  subtitle: string;
+  license: string;
+}> = [
+  {
+    id: 'arasaac',
+    title: 'ARASAAC (Ελληνικό λεξικό)',
+    subtitle: '13.000+ εικονογράμματα εργοθεραπείας & AAC με αυτόματη ελληνική αναζήτηση.',
+    license: 'CC BY-NC-SA',
+  },
+  {
+    id: 'mulberry',
+    title: 'Mulberry Symbols (SVG)',
+    subtitle: 'Καθαρές διανυσματικές γραμμές, χαμηλός οπτικός θόρυβος & προσαρμογή χρώματος.',
+    license: 'CC BY-SA',
+  },
+  {
+    id: 'custom',
+    title: 'Δικά μου σύμβολα (.svg)',
+    subtitle: 'Ανέβασε πολλά δικά σου αρχεία .svg τοπικά στον browser (λειτουργεί και offline).',
+    license: '100% Τοπικά',
+  },
+  {
+    id: 'off',
+    title: 'Χωρίς σύμβολα AAC',
+    subtitle: 'Μόνο βασικά εικονίδια διεπαφής χωρίς επιπλέον εικονογράμματα.',
+    license: 'Τοπικά',
+  },
+];
+
 function MitosSwitch({
   checked,
   onChange,
@@ -73,18 +118,22 @@ function MitosSwitch({
       aria-checked={checked}
       aria-label={ariaLabel}
       onClick={onChange}
-      className="relative w-12 h-7 rounded-full transition-colors cursor-pointer shrink-0"
-      style={{
-        backgroundColor: checked ? 'var(--accent-primary)' : 'var(--border-strong)',
-      }}
+      className="min-w-[48px] min-h-[44px] inline-flex items-center justify-center cursor-pointer shrink-0 rounded-full"
     >
       <span
         aria-hidden="true"
-        className="block w-5 h-5 rounded-full bg-white shadow-sm transition-transform"
+        className="relative w-12 h-7 rounded-full transition-colors flex items-center"
         style={{
-          transform: checked ? 'translateX(24px)' : 'translateX(4px)',
+          backgroundColor: checked ? 'var(--accent-primary)' : 'var(--border-strong)',
         }}
-      />
+      >
+        <span
+          className="block w-5 h-5 rounded-full bg-white shadow-sm transition-transform"
+          style={{
+            transform: checked ? 'translateX(24px)' : 'translateX(4px)',
+          }}
+        />
+      </span>
     </button>
   );
 }
@@ -95,6 +144,8 @@ export function PersonaliseView({
   onPageChange,
   onUpdate,
   onOpenSurvey,
+  onOpenProfileCreation,
+  onSignOut,
   onTriggerScreenFlash,
   onFinish,
 }: PersonaliseViewProps) {
@@ -102,6 +153,7 @@ export function PersonaliseView({
   const [feedbackNote, setFeedbackNote] = useState('');
   const [feedbackSavedToast, setFeedbackSavedToast] = useState<string | null>(null);
   const [alertTestToast, setAlertTestToast] = useState<string | null>(null);
+  const [aacPreviewQuery, setAacPreviewQuery] = useState<string>('διαβάζω');
 
   const answeredCount = SURVEY_QUESTIONS.filter(
     (q) => (profile.surveyAnswers?.[q.id] || '').trim().length > 0
@@ -126,6 +178,7 @@ export function PersonaliseView({
     } catch {
       // ignore storage errors
     }
+    notifyGeneralFeedback(entry);
     setFeedbackNote('');
     setFeedbackSavedToast('Ευχαριστούμε! Η γνώμη σου αποθηκεύτηκε.');
     window.setTimeout(() => setFeedbackSavedToast(null), 3000);
@@ -153,7 +206,7 @@ export function PersonaliseView({
           role="tab"
           aria-selected={page === 1}
           onClick={() => onPageChange(1)}
-          className="py-2.5 px-3 rounded-full text-xs sm:text-sm font-extrabold font-display cursor-pointer transition-colors"
+          className="min-h-[44px] py-2.5 px-3 rounded-full text-xs sm:text-sm font-extrabold font-display cursor-pointer transition-colors"
           style={{
             backgroundColor: page === 1 ? 'var(--bg-surface)' : 'transparent',
             color: page === 1 ? 'var(--brand-ink)' : 'var(--text-secondary)',
@@ -167,7 +220,7 @@ export function PersonaliseView({
           role="tab"
           aria-selected={page === 2}
           onClick={() => onPageChange(2)}
-          className="py-2.5 px-3 rounded-full text-xs sm:text-sm font-extrabold font-display cursor-pointer transition-colors"
+          className="min-h-[44px] py-2.5 px-3 rounded-full text-xs sm:text-sm font-extrabold font-display cursor-pointer transition-colors"
           style={{
             backgroundColor: page === 2 ? 'var(--bg-surface)' : 'transparent',
             color: page === 2 ? 'var(--brand-ink)' : 'var(--text-secondary)',
@@ -183,6 +236,118 @@ export function PersonaliseView({
       {/* ================================================================= */}
       {page === 1 && (
         <div className="space-y-4">
+          {/* User Profile & Remember Me Card */}
+          <section
+            aria-label="Προφίλ χρήστη"
+            className="p-4 sm:p-5 rounded-[24px] border space-y-3 shadow-sm"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-hairline)',
+            }}
+          >
+            {profile.account ? (
+              <>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      aria-hidden="true"
+                      className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: 'var(--tile-guide-bg)',
+                        color: 'var(--tile-guide-sub)',
+                      }}
+                    >
+                      {profile.account.method === 'phone' ? (
+                        <Phone className="w-5 h-5" />
+                      ) : (
+                        <Mail className="w-5 h-5" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <div
+                        className="text-base font-extrabold font-display truncate"
+                        style={{ color: 'var(--brand-ink)' }}
+                      >
+                        {profile.account.displayName || 'Το προφίλ μου'}
+                      </div>
+                      <div
+                        className="text-xs font-semibold truncate"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {profile.account.identifier}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-extrabold cursor-pointer shrink-0"
+                    style={{
+                      backgroundColor: 'var(--bg-subtle)',
+                      color: 'var(--brand-ink)',
+                    }}
+                  >
+                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Αποσύνδεση</span>
+                  </button>
+                </div>
+
+                <div
+                  className="pt-3 border-t flex items-center justify-between gap-3"
+                  style={{ borderColor: 'var(--border-hairline)' }}
+                >
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                      Remember me
+                    </div>
+                    <p className="text-xs leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                      Άμεση είσοδος στη συσκευή χωρίς επανάληψη αρχικών βημάτων.
+                    </p>
+                  </div>
+                  <MitosSwitch
+                    checked={profile.rememberMe}
+                    ariaLabel="Remember me"
+                    onChange={() => {
+                      const next = !profile.rememberMe;
+                      onUpdate({
+                        rememberMe: next,
+                        account: profile.account
+                          ? { ...profile.account, rememberMe: next }
+                          : null,
+                      });
+                    }}
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="space-y-0.5 min-w-0">
+                  <div
+                    className="text-base font-extrabold font-display"
+                    style={{ color: 'var(--brand-ink)' }}
+                  >
+                    Προφίλ χρήστη
+                  </div>
+                  <p className="text-xs leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                    Αποθήκευσε τις ρυθμίσεις σου με Email ή Κινητό.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenProfileCreation}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs sm:text-sm font-extrabold font-display cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: 'var(--accent-primary)',
+                    color: 'var(--accent-text)',
+                  }}
+                >
+                  <UserPlus className="w-4 h-4" aria-hidden="true" />
+                  <span>Δημιουργία προφίλ</span>
+                </button>
+              </div>
+            )}
+          </section>
+
           {/* Retake Survey CTA Card */}
           <button
             type="button"
@@ -217,6 +382,47 @@ export function PersonaliseView({
               <ChevronRight className="w-5 h-5" aria-hidden="true" />
             </span>
           </button>
+
+          {/* User Life / Study / Work Context Card for Proactive AI Prompts */}
+          <div
+            className="p-4 sm:p-5 rounded-[24px] border space-y-2.5 shadow-sm"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-hairline)',
+            }}
+          >
+            <div className="flex items-center gap-2">
+              <UserRound
+                className="w-4 h-4 shrink-0"
+                style={{ color: 'var(--accent-primary)' }}
+                aria-hidden="true"
+              />
+              <label
+                htmlFor="personalise-user-context"
+                className="text-base font-extrabold font-display"
+                style={{ color: 'var(--brand-ink)' }}
+              >
+                Ιδιότητα / Σπουδές / Καθημερινότητα
+              </label>
+            </div>
+            <p className="text-xs leading-snug" style={{ color: 'var(--text-secondary)' }}>
+              Βοηθά τον Μίτο να σου θυμίζει υποχρεώσεις που μπορεί να σου διέφυγαν όταν φτιάχνεις
+              το εβδομαδιαίο σου πρόγραμμα.
+            </p>
+            <input
+              id="personalise-user-context"
+              type="text"
+              value={profile.userContext || ''}
+              onChange={(e) => onUpdate({ userContext: e.target.value })}
+              placeholder="π.χ. Φοιτητής στο Χημικό, 1ο έτος"
+              className="w-full px-4 py-2.5 rounded-full text-sm focus:outline-none border"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
 
           {/* Section Kicker */}
           <div
@@ -417,6 +623,167 @@ export function PersonaliseView({
             </div>
           </section>
 
+          {/* AAC Pictograms & Visual Symbols Section (ARASAAC + Mulberry SVG) */}
+          <section
+            aria-label="Σύμβολα επικοινωνίας AAC"
+            className="p-5 rounded-[24px] border space-y-4 shadow-sm"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-hairline)',
+            }}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <Shapes
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: 'var(--accent-primary)' }}
+                    aria-hidden="true"
+                  />
+                  <span
+                    className="text-base font-extrabold font-display"
+                    style={{ color: 'var(--brand-ink)' }}
+                  >
+                    Σύμβολα Επικοινωνίας (AAC)
+                  </span>
+                </div>
+                <p className="text-xs leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                  Οπτική υποστήριξη σε βήματα, κάρτες και λίστες χωρίς κατανάλωση AI tokens.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2.5" role="radiogroup" aria-label="Επιλογή βιβλιοθήκης συμβόλων AAC">
+              {AAC_SYMBOL_OPTIONS.map((opt) => {
+                const active = (profile.aacSymbolSet || 'arasaac') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => onUpdate({ aacSymbolSet: opt.id })}
+                    className="w-full min-h-[56px] p-3.5 rounded-[18px] border-2 text-left flex items-start justify-between gap-3 cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--tile-guide-bg)' : 'var(--bg-subtle)',
+                      borderColor: active ? 'var(--tile-guide-sub)' : 'transparent',
+                    }}
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div
+                        className="text-sm font-extrabold font-display"
+                        style={{ color: active ? 'var(--tile-guide-sub)' : 'var(--brand-ink)' }}
+                      >
+                        {opt.title}
+                      </div>
+                      <p className="text-xs leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                        {opt.subtitle}
+                      </p>
+                    </div>
+                    <span
+                      className="px-2.5 py-1 rounded-full text-[11px] font-extrabold shrink-0"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {opt.license}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Multi-SVG Custom AAC Importer (shown when 'custom' is active) */}
+            {profile.aacSymbolSet === 'custom' && (
+              <CustomSvgPackPanel
+                theme={profile.visualTheme}
+                onImportedAny={() => {
+                  if (profile.aacSymbolSet !== 'custom') {
+                    onUpdate({ aacSymbolSet: 'custom' });
+                  }
+                }}
+              />
+            )}
+
+            {/* Live Greek Keyword Preview comparing ARASAAC, Mulberry SVG & Custom SVGs */}
+            {(profile.aacSymbolSet || 'arasaac') !== 'off' && (
+              <div
+                className="p-4 rounded-[20px] space-y-3"
+                style={{ backgroundColor: 'var(--bg-subtle)' }}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span
+                    className="text-xs font-extrabold uppercase tracking-wide"
+                    style={{ color: 'var(--brand-ink)' }}
+                  >
+                    Ζωντανή προεπισκόπηση ελληνικής λέξης
+                  </span>
+                  {profile.localOnlyMode && profile.aacSymbolSet !== 'custom' && (
+                    <span className="text-[11px] font-bold" style={{ color: 'var(--status-warn)' }}>
+                      Ενεργή λειτουργία χωρίς Cloud
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_AAC_PREVIEW_WORDS.map((item) => {
+                    const selected = aacPreviewQuery.trim().toLowerCase() === item.word;
+                    return (
+                      <button
+                        key={item.word}
+                        type="button"
+                        onClick={() => setAacPreviewQuery(item.word)}
+                        className="min-h-[44px] px-3.5 rounded-full text-xs font-extrabold cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: selected ? 'var(--accent-primary)' : 'var(--bg-surface)',
+                          color: selected ? 'var(--accent-text)' : 'var(--text-primary)',
+                        }}
+                      >
+                        {item.word}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <AacPictogram
+                    text={aacPreviewQuery || 'διαβάζω'}
+                    symbolSet={profile.aacSymbolSet || 'arasaac'}
+                    theme={profile.visualTheme}
+                    localOnlyMode={profile.localOnlyMode}
+                    size="md"
+                  />
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <label htmlFor="aac-live-search" className="sr-only">
+                      Δοκίμασε ελληνική λέξη-κλειδί για σύμβολο AAC
+                    </label>
+                    <input
+                      id="aac-live-search"
+                      type="text"
+                      value={aacPreviewQuery}
+                      onChange={(e) => setAacPreviewQuery(e.target.value)}
+                      placeholder="Γράψε π.χ. διαβάζω, ξεκινώ, διάλειμμα, νερό..."
+                      className="w-full min-h-[44px] px-3.5 rounded-full text-sm border focus:outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                    <p className="text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                      {(profile.aacSymbolSet || 'arasaac') === 'arasaac'
+                        ? 'Πηγή: ARASAAC (Κυβέρνηση Αραγονίας · CC BY-NC-SA) — αναζήτηση ελληνικού λεξικού.'
+                        : profile.aacSymbolSet === 'custom'
+                        ? 'Τοπικά σύμβολα .svg στον browser σου (με αυτόματη προσαρμογή σε όλα τα θέματα).'
+                        : 'Πηγή: Mulberry Symbols (CC BY-SA) — διανυσματικά SVG με αυτόματη προσαρμογή θέματος.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
           {/* Primary Next CTA */}
           <button
             type="button"
@@ -561,13 +928,13 @@ export function PersonaliseView({
                     const ok = playGentleChime();
                     showToast(ok ? 'Ακούστηκε ο απαλός ήχος ειδοποίησης.' : 'Ο ήχος δεν υποστηρίζεται εδώ.');
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold cursor-pointer"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     color: 'var(--brand-ink)',
                   }}
                 >
-                  <Play className="w-3 h-3" aria-hidden="true" />
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Δοκιμή</span>
                 </button>
                 <MitosSwitch
@@ -578,13 +945,13 @@ export function PersonaliseView({
               </div>
             </div>
 
-            {/* 2. Screen Flash */}
+            {/* 2. Gentle Non-Flashing Visual Notice (Opt-in, Photosensitivity-Safe) */}
             <div
               className="p-4 rounded-[22px] border-2 flex items-center justify-between gap-3 transition-colors shadow-sm"
               style={{
                 backgroundColor: profile.alertScreenFlash ? 'var(--tile-guide-bg)' : 'var(--bg-surface)',
                 borderColor: profile.alertScreenFlash ? 'var(--tile-guide-sub)' : 'var(--border-hairline)',
-                opacity: profile.timerEnabled ? 1 : 0.55,
+                opacity: profile.timerEnabled ? 1 : 0.6,
               }}
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -595,10 +962,10 @@ export function PersonaliseView({
                 />
                 <div className="min-w-0">
                   <div className="text-sm sm:text-base font-extrabold font-display">
-                    2. Screen Flash (Φως στην οθόνη)
+                    2. Ήπια Οπτική Ειδοποίηση (Προαιρετική)
                   </div>
-                  <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    Ήπια οπτική λάμψη περιγράμματος χωρίς ήχο
+                  <div className="text-xs leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                    Σταθερό, ήρεμο πλαίσιο χωρίς αναβοσβήσιμο (ασφαλές για φωτοευαισθησία). Απενεργοποιημένο από προεπιλογή.
                   </div>
                 </div>
               </div>
@@ -607,20 +974,20 @@ export function PersonaliseView({
                   type="button"
                   onClick={() => {
                     onTriggerScreenFlash();
-                    showToast('Ενεργοποιήθηκε η οπτική ένδειξη οθόνης.');
+                    showToast('Εμφανίστηκε η ήπια οπτική ειδοποίηση χωρίς αναβοσβήσιμο.');
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold cursor-pointer"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     color: 'var(--brand-ink)',
                   }}
                 >
-                  <Play className="w-3 h-3" aria-hidden="true" />
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Δοκιμή</span>
                 </button>
                 <MitosSwitch
                   checked={profile.alertScreenFlash}
-                  ariaLabel="Ενεργοποίηση φωτός στην οθόνη"
+                  ariaLabel="Ενεργοποίηση ήπιας οπτικής ειδοποίησης"
                   onChange={() =>
                     onUpdate({ alertScreenFlash: !profile.alertScreenFlash, timerEnabled: true })
                   }
@@ -634,7 +1001,7 @@ export function PersonaliseView({
               style={{
                 backgroundColor: profile.alertVibration ? 'var(--tile-guide-bg)' : 'var(--bg-surface)',
                 borderColor: profile.alertVibration ? 'var(--tile-guide-sub)' : 'var(--border-hairline)',
-                opacity: profile.timerEnabled ? 1 : 0.55,
+                opacity: profile.timerEnabled ? 1 : 0.6,
               }}
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -647,8 +1014,8 @@ export function PersonaliseView({
                   <div className="text-sm sm:text-base font-extrabold font-display">
                     3. Vibration (Δόνηση)
                   </div>
-                  <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    Απαλός διπλός παλμός σε υποστηριζόμενες συσκευές
+                  <div className="text-xs leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                    Απαλός παλμός σε υποστηριζόμενες κινητές συσκευές
                   </div>
                 </div>
               </div>
@@ -663,13 +1030,13 @@ export function PersonaliseView({
                         : 'Η δόνηση υποστηρίζεται κυρίως σε κινητές συσκευές.'
                     );
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold cursor-pointer"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     color: 'var(--brand-ink)',
                   }}
                 >
-                  <Play className="w-3 h-3" aria-hidden="true" />
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Δοκιμή</span>
                 </button>
                 <MitosSwitch

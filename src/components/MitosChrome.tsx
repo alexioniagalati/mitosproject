@@ -1,6 +1,7 @@
 import { ChevronLeft, Settings } from 'lucide-react';
 import type { AppView } from '../types/accessibility';
 import { DockBuddyIcon, DockHomeIcon, DockSlidersIcon } from './MitosIcons';
+import { AmbientNoiseControl } from './AmbientNoiseControl';
 
 interface MitosTopBarProps {
   activeView: AppView;
@@ -59,13 +60,14 @@ export function MitosTopBar({
         )}
       </div>
 
-      <div className="flex justify-end">
+      <div className="flex items-center justify-end gap-2">
+        <AmbientNoiseControl />
         <button
           type="button"
           onClick={onOpenPrivacy}
           aria-label="Απόρρητο και δεδομένα"
           aria-current={isPrivacy ? 'page' : undefined}
-          className="w-12 h-12 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95"
+          className="w-12 h-12 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95 shrink-0"
           style={{
             backgroundColor: isPrivacy ? 'var(--accent-primary)' : 'var(--icon-circle-bg)',
             color: isPrivacy ? 'var(--accent-text)' : 'var(--icon-circle-fg)',

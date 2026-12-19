@@ -2,6 +2,7 @@ export type VisualTheme = 'light' | 'calm' | 'dark' | 'high-contrast';
 export type StepGranularity = 'standard' | 'small' | 'micro';
 export type LanguageLevel = 'standard' | 'clear' | 'very-simple';
 export type FontChoice = 'atkinson' | 'nunito' | 'system';
+export type AacSymbolSet = 'arasaac' | 'mulberry' | 'custom' | 'off';
 export type TimerDuration = 15 | 25 | 0; // 0 = Ελεύθερο (step-based / free)
 export type DifficultyId = 'vision' | 'hearing' | 'motor' | 'focus';
 export type AppView =
@@ -13,7 +14,8 @@ export type AppView =
   | 'buddy'
   | 'personalise'
   | 'privacy'
-  | 'survey';
+  | 'survey'
+  | 'lift-me-up';
 export type EnergyLevel = 'low' | 'medium' | 'high';
 
 export interface SurveyQuestion {
@@ -69,8 +71,105 @@ export interface TodoItem {
   createdAt: string;
 }
 
+export type AccountAuthMethod = 'email' | 'phone' | 'google';
+
+export interface UserAccountProfile {
+  method: AccountAuthMethod;
+  identifier: string;
+  displayName?: string;
+  rememberMe: boolean;
+  createdAt: string;
+}
+
+export type BuddyPresetColor = 'lilac' | 'sky' | 'sage' | 'custom';
+export type BuddyAccessoryCategory = 'headwear' | 'eyewear' | 'masks' | 'extras';
+export type BuddyColorPart = 'buddy' | 'headwear' | 'eyewear' | 'masks' | 'extras';
+
+export interface BuddyCustomization {
+  colorPreset: BuddyPresetColor;
+  customColors: {
+    buddy: string;
+    headwear?: string;
+    eyewear?: string;
+    masks?: string;
+    extras?: string;
+  };
+  recentColors: string[];
+  headwear: string | null;
+  eyewear: string | null;
+  mask: string | null;
+  extra: string | null;
+}
+
+export const DEFAULT_BUDDY_CUSTOMIZATION: BuddyCustomization = {
+  colorPreset: 'lilac',
+  customColors: {
+    buddy: '#C4B7DE',
+  },
+  recentColors: ['#E6B49C', '#95B5A1', '#A58ABF', '#BBD4EA', '#E8B8C8', '#E7CF86'],
+  headwear: null,
+  eyewear: null,
+  mask: null,
+  extra: null,
+};
+
+export type LiftMeUpTone = 'gentle' | 'direct' | 'playful';
+export type LiftMeUpMode = 'reassurance' | 'motivation' | 'one-small-step';
+
+export interface LiftMeUpFeedbackEntry {
+  mode: LiftMeUpMode;
+  tone: LiftMeUpTone;
+  headline: string;
+  timestamp: string;
+}
+
+export interface LiftMeUpPreferences {
+  useGoal: boolean;
+  goalText: string;
+  useWhatFeelsHard: boolean;
+  whatFeelsHardText: string;
+  useInterests: boolean;
+  interestsText: string;
+  useSmallWins: boolean;
+  smallWins: string[];
+  preferredTone: LiftMeUpTone;
+  helpfulHistory: LiftMeUpFeedbackEntry[];
+}
+
+export const DEFAULT_LIFT_ME_UP: LiftMeUpPreferences = {
+  useGoal: true,
+  goalText: 'Να νιώθω ότι η μελέτη είναι διαχειρίσιμη',
+  useWhatFeelsHard: true,
+  whatFeelsHardText: 'Το ξεκίνημα είναι το πιο δύσκολο',
+  useInterests: false,
+  interestsText: '',
+  useSmallWins: false,
+  smallWins: [],
+  preferredTone: 'gentle',
+  helpfulHistory: [],
+};
+
+export type HfaAdaptiveField =
+  | 'languageLevel'
+  | 'includeExamples'
+  | 'includeGlossary'
+  | 'highlightKeyConcepts'
+  | 'avoidDoubleNegatives'
+  | 'literalLanguage';
+
+export const DEFAULT_HFA_ELIGIBLE_FIELDS: HfaAdaptiveField[] = [
+  'languageLevel',
+  'includeExamples',
+  'includeGlossary',
+  'highlightKeyConcepts',
+  'avoidDoubleNegatives',
+  'literalLanguage',
+];
+
 export interface AccessibilityProfile {
   hasCompletedSetup: boolean;
+  account: UserAccountProfile | null;
+  rememberMe: boolean;
   difficulties: DifficultyId[];
   visualTheme: VisualTheme;
   fontFamily: FontChoice;
@@ -92,6 +191,10 @@ export interface AccessibilityProfile {
   stepGranularity: StepGranularity;
   languageLevel: LanguageLevel;
   buddyEnabled: boolean;
+  aacSymbolSet: AacSymbolSet;
+
+  // User life/study/work profile context (e.g. "Φοιτητής στο Χημικό, 1ο έτος")
+  userContext: string;
 
   // 6-question Personalization Survey
   surveyConsent: boolean;
@@ -110,14 +213,27 @@ export interface AccessibilityProfile {
   privacyMediaSharedOnly: boolean;
   privacyAutoDeleteMedia: boolean;
   localOnlyMode: boolean;
+
+  // @mitosteam/hfa-safe explicit opt-in controls (strictly separate from surveyConsent)
+  hfaLearningConsent: boolean;
+  hfaRawTextConsent: boolean;
+  hfaEligibleFields: HfaAdaptiveField[];
+
+  // Customize My Buddy wardrobe & custom colours
+  buddyCustomization: BuddyCustomization;
+
+  // Lift me up personalised encouragement preferences
+  liftMeUp: LiftMeUpPreferences;
 }
 
 export const DEFAULT_PROFILE: AccessibilityProfile = {
   hasCompletedSetup: false,
-  difficulties: ['focus'],
+  account: null,
+  rememberMe: false,
+  difficulties: [],
   visualTheme: 'light',
   fontFamily: 'atkinson',
-  easyReading: true,
+  easyReading: false,
   fontScale: 1,
   wordSpacing: 0,
   letterSpacing: 0,
@@ -135,14 +251,16 @@ export const DEFAULT_PROFILE: AccessibilityProfile = {
   stepGranularity: 'small',
   languageLevel: 'clear',
   buddyEnabled: true,
+  aacSymbolSet: 'arasaac',
 
+  userContext: '',
   surveyConsent: false,
   surveyAnswers: {},
 
   timerEnabled: true,
   defaultTimerMinutes: 15,
   alertSound: false,
-  alertScreenFlash: true,
+  alertScreenFlash: false,
   alertVibration: true,
 
   privacyCameraTapOnly: true,
@@ -150,6 +268,13 @@ export const DEFAULT_PROFILE: AccessibilityProfile = {
   privacyMediaSharedOnly: true,
   privacyAutoDeleteMedia: true,
   localOnlyMode: false,
+
+  hfaLearningConsent: false,
+  hfaRawTextConsent: false,
+  hfaEligibleFields: [...DEFAULT_HFA_ELIGIBLE_FIELDS],
+
+  buddyCustomization: { ...DEFAULT_BUDDY_CUSTOMIZATION },
+  liftMeUp: { ...DEFAULT_LIFT_ME_UP },
 };
 
 export interface ProfilePreset {
@@ -190,6 +315,7 @@ export const FUNCTIONAL_PRESETS: ProfilePreset[] = [
       literalLanguage: true,
       avoidDoubleNegatives: true,
       languageLevel: 'clear',
+      aacSymbolSet: 'mulberry',
     },
   },
   {
@@ -201,6 +327,7 @@ export const FUNCTIONAL_PRESETS: ProfilePreset[] = [
       highlightKeyConcepts: true,
       includeExamples: true,
       languageLevel: 'clear',
+      aacSymbolSet: 'arasaac',
     },
   },
   {
@@ -212,6 +339,7 @@ export const FUNCTIONAL_PRESETS: ProfilePreset[] = [
       fontScale: 1.15,
       colorBlindSupport: true,
       highlightKeyConcepts: true,
+      aacSymbolSet: 'mulberry',
     },
   },
   {
@@ -293,6 +421,54 @@ export interface PrioritizeResponse {
   clarifyingQuestions: ClarifyingQuestion[];
   topPriority: PriorityTask;
   queuedItems: PriorityTask[];
+}
+
+export type WeekdayId = 'Δευτέρα' | 'Τρίτη' | 'Τετάρτη' | 'Πέμπτη' | 'Παρασκευή' | 'Σάββατο' | 'Κυριακή';
+
+export interface ProactiveMemoryQuestion {
+  id: string;
+  category: string;
+  question: string;
+  whySuggested: string;
+  suggestedTaskTitle: string;
+  suggestedDay?: string;
+  estimatedMinutes: number;
+}
+
+export interface MemoryPromptsResponse {
+  greeting: string;
+  detectedProfileSummary: string;
+  questions: ProactiveMemoryQuestion[];
+}
+
+export interface MemoryPromptAnswer {
+  questionId: string;
+  question: string;
+  suggestedTaskTitle: string;
+  answer: 'yes' | 'no' | 'already_done';
+  extraNote?: string;
+}
+
+export interface WeeklyScheduleItem {
+  id: string;
+  title: string;
+  timeSlot: 'Πρωί' | 'Μεσημέρι' | 'Απόγευμα' | 'Βράδυ';
+  firstAction: string;
+  estimatedMinutes: number;
+  category: string;
+  fromMemoryCheck?: boolean;
+}
+
+export interface WeeklyScheduleDay {
+  day: string;
+  focusNote: string;
+  items: WeeklyScheduleItem[];
+}
+
+export interface WeeklyScheduleResponse {
+  overview: string;
+  gentleTip: string;
+  days: WeeklyScheduleDay[];
 }
 
 // Mode 4: AI Desktop Buddy
