@@ -9,6 +9,7 @@ import {
 } from '../utils/syncService';
 import { CustomizableBuddyAvatar } from './CustomizableBuddyAvatar';
 import { ReadAloudButton } from './ReadAloudButton';
+import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 
 interface AuthEntryViewProps {
   profile: AccessibilityProfile;
@@ -41,6 +42,8 @@ export function AuthEntryView({
   const [rememberMe, setRememberMe] = useState<boolean>(profile.rememberMe ?? true);
   const [pairCodeInput, setPairCodeInput] = useState('');
   const [gdprAccepted, setGdprAccepted] = useState(true);
+  const [signupPrivacyConsent, setSignupPrivacyConsent] = useState(false);
+  const [privacyPolicyOpen, setPrivacyPolicyOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [qrHint, setQrHint] = useState<string | null>(null);
@@ -64,6 +67,10 @@ export function AuthEntryView({
   const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!signupPrivacyConsent) {
+      setError('Χρειάζεται να δώσεις τη συγκατάθεσή σου για την αποθήκευση και επεξεργασία δεδομένων πριν δημιουργήσεις λογαριασμό.');
+      return;
+    }
     setBusy(true);
     try {
       const res = await signUpLocalAccount(email, username, password, profile);
@@ -359,6 +366,46 @@ export function AuthEntryView({
                 {rememberMe && <Check className="w-4 h-4" strokeWidth={3} />}
               </span>
             </button>
+            {/* Mandatory Privacy & Gemini AI Consent Checkbox on Sign Up */}
+            {tab === 'signup' && (
+              <div
+                className="p-4 rounded-2xl border-2 space-y-2.5"
+                style={{
+                  backgroundColor: signupPrivacyConsent ? 'var(--tile-guide-bg)' : 'var(--bg-subtle)',
+                  borderColor: signupPrivacyConsent ? 'var(--tile-guide-sub)' : 'var(--border-strong)',
+                }}
+              >
+                <label className="flex items-start gap-3 cursor-pointer text-xs leading-relaxed">
+                  <input
+                    id="mitos-signup-privacy-consent"
+                    type="checkbox"
+                    checked={signupPrivacyConsent}
+                    onChange={(e) => {
+                      setSignupPrivacyConsent(e.target.checked);
+                      if (e.target.checked) setError(null);
+                    }}
+                    className="w-5 h-5 mt-0.5 shrink-0 cursor-pointer"
+                  />
+                  <span style={{ color: 'var(--text-primary)' }}>
+                    <strong>Συγκατάθεση απορρήτου (υποχρεωτικό):</strong> Καταλαβαίνω ότι το όνομα
+                    χρήστη, το email, οι προτιμήσεις προσβασιμότητας/ανάγνωσης, το πρόγραμμα, τα
+                    φάρμακα και οι φωτογραφίες μου αποθηκεύονται τοπικά στη συσκευή, και ότι όσα
+                    κείμενα, εικόνες, PDF ή ήχους υποβάλλω στις λειτουργίες AI και φωνητικής
+                    ανάγνωσης αποστέλλονται στο <strong>Gemini της Google</strong> για επεξεργασία.
+                  </span>
+                </label>
+                <div className="pl-8">
+                  <button
+                    type="button"
+                    onClick={() => setPrivacyPolicyOpen(true)}
+                    className="text-xs font-extrabold underline cursor-pointer"
+                    style={{ color: 'var(--brand-ink)' }}
+                  >
+                    Διάβασε την Πολιτική Απορρήτου (Προσχέδιο)
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {error && (
@@ -376,8 +423,8 @@ export function AuthEntryView({
 
           <button
             type="submit"
-            disabled={busy}
-            className="w-full min-h-[80px] px-6 rounded-[24px] text-lg font-extrabold font-display inline-flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-[0.99] disabled:opacity-60"
+            disabled={busy || (tab === 'signup' && !signupPrivacyConsent)}
+            className="w-full min-h-[80px] px-6 rounded-[24px] text-lg font-extrabold font-display inline-flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-[0.99] disabled:opacity-50"
             style={{
               backgroundColor: 'var(--accent-primary)',
               color: 'var(--accent-text)',
@@ -547,15 +594,27 @@ export function AuthEntryView({
           <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>Λειτουργεί και 100% εκτός σύνδεσης (offline)</span>
         </div>
-        <button
-          type="button"
-          onClick={() => onContinueOfflineGuest(rememberMe)}
-          className="min-h-[44px] px-4 py-2 rounded-full text-sm font-bold underline cursor-pointer"
-          style={{ color: 'var(--brand-ink)' }}
-        >
-          Συνέχεια χωρίς λογαριασμό
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setPrivacyPolicyOpen(true)}
+            className="min-h-[44px] px-2 py-2 text-xs font-bold underline cursor-pointer"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            Πολιτική Απορρήτου
+          </button>
+          <button
+            type="button"
+            onClick={() => onContinueOfflineGuest(rememberMe)}
+            className="min-h-[44px] px-4 py-2 rounded-full text-sm font-bold underline cursor-pointer"
+            style={{ color: 'var(--brand-ink)' }}
+          >
+            Συνέχεια χωρίς λογαριασμό
+          </button>
+        </div>
       </div>
+
+      <PrivacyPolicyModal open={privacyPolicyOpen} onClose={() => setPrivacyPolicyOpen(false)} />
     </div>
   );
 }

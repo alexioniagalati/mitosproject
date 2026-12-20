@@ -9,6 +9,7 @@ import {
   MessageSquareHeart,
   Check,
   UserRound,
+  FileText,
 } from 'lucide-react';
 import type { AccessibilityProfile } from '../types/accessibility';
 import { MITOS_MODES } from '../utils/mitosModes';
@@ -16,6 +17,7 @@ import { playGentleChime, triggerVibration } from '../utils/sensoryAlerts';
 import { notifyGeneralFeedback } from '../utils/hfaClient';
 import { DisplayPrefsEditor } from './DisplayPrefsEditor';
 import { CustomSvgPackPanel } from './CustomSvgPackPanel';
+import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 
 const FEEDBACK_STORAGE_KEY = 'mitos_user_feedback_v1';
 
@@ -87,6 +89,7 @@ export function PersonaliseView({
   const [feedbackNote, setFeedbackNote] = useState('');
   const [feedbackSavedToast, setFeedbackSavedToast] = useState<string | null>(null);
   const [alertTestToast, setAlertTestToast] = useState<string | null>(null);
+  const [privacyPolicyOpen, setPrivacyPolicyOpen] = useState(false);
 
   const modeMeta = MITOS_MODES[profile.mode] || MITOS_MODES.general;
 
@@ -221,6 +224,25 @@ export function PersonaliseView({
               </span>
               <span className="text-xs font-extrabold shrink-0">
                 {profile.caregiver.pinHash ? 'PIN' : 'Άνοιγμα →'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPrivacyPolicyOpen(true)}
+              className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border flex items-center justify-between gap-2 text-left cursor-pointer"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-extrabold">
+                <FileText className="w-4 h-4 shrink-0" style={{ color: 'var(--brand-ink)' }} aria-hidden="true" />
+                <span>Πολιτική Απορρήτου (Προσχέδιο)</span>
+              </span>
+              <span className="text-xs font-bold shrink-0" style={{ color: 'var(--text-secondary)' }}>
+                Ανάγνωση →
               </span>
             </button>
           </section>
@@ -483,6 +505,8 @@ export function PersonaliseView({
           </section>
         </div>
       )}
+
+      <PrivacyPolicyModal open={privacyPolicyOpen} onClose={() => setPrivacyPolicyOpen(false)} />
     </div>
   );
 }

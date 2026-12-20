@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
@@ -243,10 +243,15 @@ async function generateContentWithFallback(params: {
   contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
   config?: Record<string, unknown>;
   models?: readonly string[];
+  skipDailyQuota?: boolean;
 }) {
   const ai = getGenAIClient();
   const chain = params.models ?? MODEL_FALLBACK_CHAIN;
   let lastError: unknown;
+
+  if (!params.skipDailyQuota) {
+    consumeDailyGeminiQuota();
+  }
 
   for (let i = 0; i < chain.length; i++) {
     const model = chain[i];
@@ -255,7 +260,6 @@ async function generateContentWithFallback(params: {
       delete config.thinkingConfig;
     }
 
-    consumeDailyGeminiQuota();
     try {
       const response = await ai.models.generateContent({
         model,
@@ -1811,8 +1815,8 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
       };
 
       let response;
+      consumeDailyGeminiQuota();
       try {
-        consumeDailyGeminiQuota();
         const aiBeta = getGenAIClient('v1beta');
         response = await aiBeta.models.generateContent({
           model: 'gemini-3.5-transcribe',
@@ -1826,6 +1830,7 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
         response = await generateContentWithFallback({
           endpoint: '/api/speech/transcribe',
           contents,
+          skipDailyQuota: true,
           config: {
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
@@ -1839,7 +1844,7 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
   });
 
   // ---------------------------------------------------------------------------
-  // SPEECH: Always-Greek Ultra-Fast TTS (/api/speech/greek-tts + Gemini TTS)
+  // SPEECH: Official Gemini Greek TTS (/api/speech/greek-tts, /api/speech/tts, /api/speech/tts-stream)
   // ---------------------------------------------------------------------------
   const SERVER_TTS_CACHE_LIMIT = 200;
   const SERVER_TTS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1850,8 +1855,7 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
   }
 
   const serverTtsPcmCache = new Map<string, TtsCacheEntry<Buffer>>();
-  const serverGreekMp3Cache = new Map<string, TtsCacheEntry<Buffer>>();
-  const serverTtsUnaryCache = new Map<string, TtsCacheEntry<{ audioBase64: string; mimeType: string }>>();
+  const serverGreekWavCache = new Map<string, TtsCacheEntry<Buffer>>();
 
   const normalizeGreekTtsText = (raw?: string): string =>
     (raw || '')
@@ -1890,114 +1894,6 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
     map.set(key, { ts: Date.now(), value });
   };
 
-  const splitTextForGreekMp3 = (text: string, maxLen = 175): string[] => {
-    const clean = text.replace(/\s+/g, ' ').trim();
-    if (!clean) return [];
-    if (clean.length <= maxLen) return [clean];
-
-    const sentences = clean.split(/(?<=[.!?;·])\s+/);
-    const chunks: string[] = [];
-    let current = '';
-
-    const pushChunk = (piece: string) => {
-      const t = piece.trim();
-      if (t) chunks.push(t);
-    };
-
-    for (const sentence of sentences) {
-      if (sentence.length <= maxLen) {
-        if (!current) {
-          current = sentence;
-        } else if (current.length + 1 + sentence.length <= maxLen) {
-          current = `${current} ${sentence}`;
-        } else {
-          pushChunk(current);
-          current = sentence;
-        }
-      } else {
-        if (current) {
-          pushChunk(current);
-          current = '';
-        }
-        const words = sentence.split(/\s+/);
-        let buf = '';
-        for (const w of words) {
-          if (!buf) {
-            buf = w.slice(0, maxLen);
-          } else if (buf.length + 1 + w.length <= maxLen) {
-            buf = `${buf} ${w}`;
-          } else {
-            pushChunk(buf);
-            buf = w.slice(0, maxLen);
-          }
-        }
-        if (buf) pushChunk(buf);
-      }
-    }
-    if (current) pushChunk(current);
-    return chunks;
-  };
-
-  const fetchSingleGreekMp3 = async (chunk: string): Promise<Buffer> => {
-    const chunkKey = hashTtsTextKey(chunk);
-    const cached = getTtsLruCached(serverGreekMp3Cache, chunkKey);
-    if (cached) return cached;
-
-    const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=el&client=tw-ob&q=${encodeURIComponent(chunk)}`;
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        Referer: 'https://translate.google.com/',
-        Accept: 'audio/mpeg, audio/*;q=0.9, */*;q=0.8',
-      },
-    });
-    if (!response.ok) {
-      throw new Error(`Greek TTS HTTP ${response.status}`);
-    }
-    const buf = Buffer.from(await response.arrayBuffer());
-    if (buf.length < 64) {
-      throw new Error('Empty Greek TTS audio buffer');
-    }
-    setTtsLruCached(serverGreekMp3Cache, chunkKey, buf);
-    return buf;
-  };
-
-  const synthesizeNativeGreekMp3 = async (cleanText: string): Promise<Buffer> => {
-    const fullKey = hashTtsTextKey(cleanText);
-    const cachedFull = getTtsLruCached(serverGreekMp3Cache, fullKey);
-    if (cachedFull) return cachedFull;
-
-    const chunks = splitTextForGreekMp3(cleanText, 175);
-    const buffers: Buffer[] = [];
-    for (const chunk of chunks) {
-      buffers.push(await fetchSingleGreekMp3(chunk));
-    }
-    const merged = Buffer.concat(buffers);
-    if (chunks.length > 1) {
-      setTtsLruCached(serverGreekMp3Cache, fullKey, merged);
-    }
-    return merged;
-  };
-
-  // Primary ultra-fast always-Greek MP3 TTS endpoint (~150ms cold, <2ms cached, zero 429s)
-  app.post('/api/speech/greek-tts', async (req: Request, res: Response) => {
-    try {
-      const { text } = req.body as { text?: string };
-      const cleanText = normalizeGreekTtsText(text);
-      if (!cleanText) {
-        return res.status(400).json({ error: 'Δεν υπάρχει κείμενο για φωνητική ανάγνωση.' });
-      }
-
-      const mp3Buffer = await synthesizeNativeGreekMp3(cleanText);
-      res.setHeader('Content-Type', 'audio/mpeg');
-      res.setHeader('Cache-Control', 'public, max-age=3600');
-      res.send(mp3Buffer);
-    } catch (err) {
-      handleApiError(res, err);
-    }
-  });
-
   const buildGreekTtsRequest = (cleanText: string) => ({
     model: 'gemini-3.8-flash-lite-tts',
     contents: [
@@ -2024,6 +1920,88 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
     },
   });
 
+  /** Ensures Gemini TTS bytes carry a standard RIFF WAV header (24kHz mono 16-bit PCM) for HTML5 Audio playback. */
+  const ensureWavBuffer = (rawAudio: Buffer, sampleRate = 24000): Buffer => {
+    if (rawAudio.length >= 12 && rawAudio.subarray(0, 4).toString('ascii') === 'RIFF') {
+      return rawAudio;
+    }
+    const numChannels = 1;
+    const bitsPerSample = 16;
+    const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+    const blockAlign = (numChannels * bitsPerSample) / 8;
+    const dataSize = rawAudio.length;
+    const header = Buffer.alloc(44);
+    header.write('RIFF', 0, 'ascii');
+    header.writeUInt32LE(36 + dataSize, 4);
+    header.write('WAVE', 8, 'ascii');
+    header.write('fmt ', 12, 'ascii');
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20); // PCM
+    header.writeUInt16LE(numChannels, 22);
+    header.writeUInt32LE(sampleRate, 24);
+    header.writeUInt32LE(byteRate, 28);
+    header.writeUInt16LE(blockAlign, 32);
+    header.writeUInt16LE(bitsPerSample, 34);
+    header.write('data', 36, 'ascii');
+    header.writeUInt32LE(dataSize, 40);
+    return Buffer.concat([header, rawAudio]);
+  };
+
+  const synthesizeGreekGeminiWav = async (cleanText: string, endpoint: string): Promise<Buffer> => {
+    const cacheKey = hashTtsTextKey(cleanText);
+    const cached = getTtsLruCached(serverGreekWavCache, cacheKey);
+    if (cached) return cached;
+
+    const ttsRequest = buildGreekTtsRequest(cleanText);
+    consumeDailyGeminiQuota();
+    let response;
+    try {
+      const aiBeta = getGenAIClient('v1beta');
+      response = await aiBeta.models.generateContent(ttsRequest);
+    } catch (err) {
+      if (!isModelNotFoundError(err)) {
+        throw err;
+      }
+      const ai = getGenAIClient();
+      response = await ai.models.generateContent(ttsRequest);
+    }
+
+    logGeminiUsage(endpoint, ttsRequest.model, response.usageMetadata);
+
+    const inlineData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+    const audioBase64 = inlineData?.data;
+    if (!audioBase64) {
+      throw new Error('Δεν επιστράφηκε ήχος από την υπηρεσία φωνητικής ανάγνωσης.');
+    }
+
+    const rawBuf = Buffer.from(audioBase64, 'base64');
+    if (rawBuf.length < 64) {
+      throw new Error('Κενό αρχείο ήχου από την υπηρεσία φωνητικής ανάγνωσης.');
+    }
+
+    const wavBuffer = ensureWavBuffer(rawBuf);
+    setTtsLruCached(serverGreekWavCache, cacheKey, wavBuffer);
+    return wavBuffer;
+  };
+
+  // Primary Greek TTS binary audio endpoint (official Gemini TTS, SHA-256 LRU cached)
+  app.post('/api/speech/greek-tts', async (req: Request, res: Response) => {
+    try {
+      const { text } = req.body as { text?: string };
+      const cleanText = normalizeGreekTtsText(text);
+      if (!cleanText) {
+        return res.status(400).json({ error: 'Δεν υπάρχει κείμενο για φωνητική ανάγνωση.' });
+      }
+
+      const wavBuffer = await synthesizeGreekGeminiWav(cleanText, '/api/speech/greek-tts');
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(wavBuffer);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   // Streaming PCM endpoint (24kHz mono 16-bit LE)
   app.post('/api/speech/tts-stream', async (req: Request, res: Response) => {
     try {
@@ -2044,16 +2022,15 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
       }
 
       const ttsRequest = buildGreekTtsRequest(cleanText);
+      consumeDailyGeminiQuota();
       let responseStream;
       try {
-        consumeDailyGeminiQuota();
         const aiBeta = getGenAIClient('v1beta');
         responseStream = await aiBeta.models.generateContentStream(ttsRequest);
       } catch (err) {
         if (!isModelNotFoundError(err)) {
           throw err;
         }
-        consumeDailyGeminiQuota();
         const ai = getGenAIClient();
         responseStream = await ai.models.generateContentStream(ttsRequest);
       }
@@ -2112,7 +2089,7 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
     }
   });
 
-  // Unary JSON audio endpoint prioritizing zero-credit Greek MP3 synthesis
+  // Unary JSON audio endpoint (official Gemini TTS, SHA-256 LRU cached)
   app.post('/api/speech/tts', async (req: Request, res: Response) => {
     try {
       const { text } = req.body as { text?: string };
@@ -2121,50 +2098,11 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
         return res.status(400).json({ error: 'Δεν υπάρχει κείμενο για φωνητική ανάγνωση.' });
       }
 
-      const cacheKey = hashTtsTextKey(cleanText);
-      const cachedAudio = getTtsLruCached(serverTtsUnaryCache, cacheKey);
-      if (cachedAudio) {
-        res.json(cachedAudio);
-        return;
-      }
-
-      try {
-        const mp3Buffer = await synthesizeNativeGreekMp3(cleanText);
-        const payload = {
-          audioBase64: mp3Buffer.toString('base64'),
-          mimeType: 'audio/mpeg',
-        };
-        setTtsLruCached(serverTtsUnaryCache, cacheKey, payload);
-        res.json(payload);
-        return;
-      } catch {
-        // Fallback to Gemini TTS only if native Greek MP3 synthesis fails
-      }
-
-      const ttsRequest = buildGreekTtsRequest(cleanText);
-      let response;
-      try {
-        consumeDailyGeminiQuota();
-        const aiBeta = getGenAIClient('v1beta');
-        response = await aiBeta.models.generateContent(ttsRequest);
-      } catch (err) {
-        if (!isModelNotFoundError(err)) {
-          throw err;
-        }
-        consumeDailyGeminiQuota();
-        const ai = getGenAIClient();
-        response = await ai.models.generateContent(ttsRequest);
-      }
-
-      logGeminiUsage('/api/speech/tts', ttsRequest.model, response.usageMetadata);
-
-      const audioBase64 = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-      if (!audioBase64) {
-        throw new Error('Δεν επιστράφηκε ήχος από την υπηρεσία φωνητικής ανάγνωσης.');
-      }
-      const payload = { audioBase64, mimeType: 'audio/wav' };
-      setTtsLruCached(serverTtsUnaryCache, cacheKey, payload);
-      res.json(payload);
+      const wavBuffer = await synthesizeGreekGeminiWav(cleanText, '/api/speech/tts');
+      res.json({
+        audioBase64: wavBuffer.toString('base64'),
+        mimeType: 'audio/wav',
+      });
     } catch (err) {
       handleApiError(res, err);
     }

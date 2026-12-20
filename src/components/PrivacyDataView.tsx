@@ -12,6 +12,7 @@ import {
   Cloud,
   Sparkles,
   UserCheck,
+  FileText,
 } from 'lucide-react';
 import {
   DEFAULT_HFA_ELIGIBLE_FIELDS,
@@ -19,6 +20,7 @@ import {
   type HfaAdaptiveField,
 } from '../types/accessibility';
 import { eraseHfaProfile } from '../utils/hfaClient';
+import { PrivacyPolicyModal } from './PrivacyPolicyModal';
 
 interface PrivacyDataViewProps {
   profile: AccessibilityProfile;
@@ -75,6 +77,7 @@ export function PrivacyDataView({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [erasingHfa, setErasingHfa] = useState(false);
+  const [privacyPolicyOpen, setPrivacyPolicyOpen] = useState(false);
 
   const toggleHfaField = (field: HfaAdaptiveField) => {
     const current = profile.hfaEligibleFields || DEFAULT_HFA_ELIGIBLE_FIELDS;
@@ -117,12 +120,27 @@ export function PrivacyDataView({
 
   return (
     <div className="max-w-xl mx-auto px-5 pt-2 pb-10 space-y-5">
-      <h1
-        className="text-3xl font-extrabold tracking-tight font-display"
-        style={{ color: 'var(--brand-ink)' }}
-      >
-        Απόρρητο & Δεδομένα
-      </h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1
+          className="text-3xl font-extrabold tracking-tight font-display"
+          style={{ color: 'var(--brand-ink)' }}
+        >
+          Απόρρητο & Δεδομένα
+        </h1>
+        <button
+          type="button"
+          onClick={() => setPrivacyPolicyOpen(true)}
+          className="min-h-[44px] px-4 py-2 rounded-full border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--brand-ink)',
+          }}
+        >
+          <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>Πολιτική Απορρήτου (Προσχέδιο)</span>
+        </button>
+      </div>
 
       {/* Card 1: Accurate Behavior of Permissions & Storage (Factual, no fake toggles) */}
       <section
@@ -581,6 +599,8 @@ export function PrivacyDataView({
       >
         Αποθήκευση Προτιμήσεων Απορρήτου
       </button>
+
+      <PrivacyPolicyModal open={privacyPolicyOpen} onClose={() => setPrivacyPolicyOpen(false)} />
     </div>
   );
 }
