@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { KeyRound, QrCode, ShieldCheck, UserCheck, ArrowRight, Lock, ChevronLeft } from 'lucide-react';
+import { KeyRound, QrCode, ShieldCheck, UserCheck, ArrowRight, Lock, ChevronLeft, Check } from 'lucide-react';
 import type { AccessibilityProfile } from '../types/accessibility';
 import { MITOS_MODES } from '../utils/mitosModes';
 import {
@@ -14,14 +14,15 @@ interface AuthEntryViewProps {
   profile: AccessibilityProfile;
   initialTab?: 'signin' | 'signup' | 'pair_code';
   onBackToVersionPicker?: () => void;
-  onAuthenticatedNewUser: (email: string, displayName: string) => void;
+  onAuthenticatedNewUser: (email: string, displayName: string, rememberMe: boolean) => void;
   onAuthenticatedExistingUser: (
     email: string,
     displayName: string,
-    loadedProfile: AccessibilityProfile | null
+    loadedProfile: AccessibilityProfile | null,
+    rememberMe: boolean
   ) => void;
   onLoadedPairedProfile: (loadedProfile: AccessibilityProfile, pairCode: string, caregiverName: string) => void;
-  onContinueOfflineGuest: () => void;
+  onContinueOfflineGuest: (rememberMe: boolean) => void;
 }
 
 export function AuthEntryView({
@@ -37,6 +38,7 @@ export function AuthEntryView({
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState<boolean>(profile.rememberMe ?? true);
   const [pairCodeInput, setPairCodeInput] = useState('');
   const [gdprAccepted, setGdprAccepted] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -53,7 +55,7 @@ export function AuthEntryView({
         setError(res.error);
         return;
       }
-      onAuthenticatedExistingUser(res.email, res.displayName, res.profile);
+      onAuthenticatedExistingUser(res.email, res.displayName, res.profile, rememberMe);
     } finally {
       setBusy(false);
     }
@@ -69,7 +71,7 @@ export function AuthEntryView({
         setError(res.error);
         return;
       }
-      onAuthenticatedNewUser(res.email, res.displayName);
+      onAuthenticatedNewUser(res.email, res.displayName, rememberMe);
     } finally {
       setBusy(false);
     }
@@ -321,6 +323,42 @@ export function AuthEntryView({
                 }}
               />
             </div>
+
+            {/* Remember me toggle button */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={rememberMe}
+              onClick={() => setRememberMe((v) => !v)}
+              className="w-full min-h-[54px] px-4 py-3 rounded-2xl border-2 flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
+              style={{
+                backgroundColor: rememberMe ? 'var(--tile-guide-bg)' : 'var(--bg-subtle)',
+                borderColor: rememberMe ? 'var(--tile-guide-sub)' : 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <div className="space-y-0.5">
+                <div className="text-sm font-extrabold" style={{ color: 'var(--brand-ink)' }}>
+                  Remember me (Να με θυμάσαι)
+                </div>
+                <div className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  {rememberMe
+                    ? 'Θα παραμένεις συνδεδεμένος/η σε αυτή τη συσκευή'
+                    : 'Θα αποσυνδέεσαι μόλις κλείσει το παράθυρο'}
+                </div>
+              </div>
+              <span
+                className="w-7 h-7 rounded-lg border-2 flex items-center justify-center shrink-0 transition-colors"
+                style={{
+                  backgroundColor: rememberMe ? 'var(--tile-guide-sub)' : 'var(--bg-surface)',
+                  borderColor: rememberMe ? 'var(--tile-guide-sub)' : 'var(--border-strong)',
+                  color: '#FFFFFF',
+                }}
+                aria-hidden="true"
+              >
+                {rememberMe && <Check className="w-4 h-4" strokeWidth={3} />}
+              </span>
+            </button>
           </div>
 
           {error && (
@@ -511,7 +549,7 @@ export function AuthEntryView({
         </div>
         <button
           type="button"
-          onClick={onContinueOfflineGuest}
+          onClick={() => onContinueOfflineGuest(rememberMe)}
           className="min-h-[44px] px-4 py-2 rounded-full text-sm font-bold underline cursor-pointer"
           style={{ color: 'var(--brand-ink)' }}
         >

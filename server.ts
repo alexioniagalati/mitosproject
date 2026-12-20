@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
+import rateLimit from 'express-rate-limit';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
@@ -190,7 +191,55 @@ function supportsThinkingLevel(model: string): boolean {
   return model.startsWith('gemini-3') || model.startsWith('gemini-4');
 }
 
+const DEFAULT_DAILY_AI_CALL_LIMIT = 2000;
+
+function getDailyAiCallLimit(): number {
+  const parsed = Number(process.env.DAILY_AI_CALL_LIMIT);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return Math.floor(parsed);
+  }
+  return DEFAULT_DAILY_AI_CALL_LIMIT;
+}
+
+function getCurrentUtcDateKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+let dailyAiUsageDate = getCurrentUtcDateKey();
+let dailyAiCallCount = 0;
+
+function consumeDailyGeminiQuota(): void {
+  const todayUtc = getCurrentUtcDateKey();
+  if (todayUtc !== dailyAiUsageDate) {
+    dailyAiUsageDate = todayUtc;
+    dailyAiCallCount = 0;
+  }
+  const limit = getDailyAiCallLimit();
+  if (dailyAiCallCount >= limit) {
+    throw new Error('DAILY_AI_LIMIT_REACHED');
+  }
+  dailyAiCallCount += 1;
+}
+
+function logGeminiUsage(
+  endpoint: string,
+  model: string,
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    totalTokenCount?: number;
+  }
+): void {
+  const promptTokenCount = usageMetadata?.promptTokenCount ?? 0;
+  const candidatesTokenCount = usageMetadata?.candidatesTokenCount ?? 0;
+  const totalTokenCount = usageMetadata?.totalTokenCount ?? promptTokenCount + candidatesTokenCount;
+  console.log(
+    `[Gemini Usage] endpoint=${endpoint} model=${model} promptTokenCount=${promptTokenCount} candidatesTokenCount=${candidatesTokenCount} totalTokenCount=${totalTokenCount} dailyCalls=${dailyAiCallCount}/${getDailyAiCallLimit()}`
+  );
+}
+
 async function generateContentWithFallback(params: {
+  endpoint: string;
   contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
   config?: Record<string, unknown>;
   models?: readonly string[];
@@ -206,12 +255,15 @@ async function generateContentWithFallback(params: {
       delete config.thinkingConfig;
     }
 
+    consumeDailyGeminiQuota();
     try {
-      return await ai.models.generateContent({
+      const response = await ai.models.generateContent({
         model,
         contents: params.contents,
         ...(config ? { config } : {}),
       });
+      logGeminiUsage(params.endpoint, model, response.usageMetadata);
+      return response;
     } catch (err) {
       lastError = err;
       const shouldFallback =
@@ -231,6 +283,12 @@ async function generateContentWithFallback(params: {
 function handleApiError(res: Response, err: unknown) {
   const errorObj = err as { message?: string; status?: number };
   const msg = errorObj?.message || 'Άγνωστο σφάλμα επικοινωνίας με την υπηρεσία AI.';
+  if (msg === 'DAILY_AI_LIMIT_REACHED') {
+    return res.status(503).json({
+      error:
+        'Η υπηρεσία AI έφτασε προσωρινά το ημερήσιο όριο ασφαλείας. Δοκίμασε ξανά αύριο ή χρησιμοποίησε τις τοπικές λειτουργίες του Μίτου.',
+    });
+  }
   if (msg === 'MISSING_API_KEY') {
     return res.status(500).json({
       error: 'Δεν βρέθηκε ρυθμισμένο κλειδί Gemini API στο περιβάλλον του server. Έλεγξε τις ρυθμίσεις Secrets.',
@@ -310,7 +368,84 @@ function validateGeminiInlineMedia(
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '25mb' }));
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '8mb' }));
+
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    const bodyErr = err as { type?: string; status?: number };
+    if (bodyErr?.type === 'entity.too.large' || bodyErr?.status === 413) {
+      return res.status(413).json({
+        error: 'Το αρχείο ή το μήνυμα είναι πολύ μεγάλο (μέγιστο όριο 8MB). Δοκίμασε μικρότερη εικόνα ή έγγραφο.',
+      });
+    }
+    return next(err);
+  });
+
+  const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+
+  const hasMediaPayload = (req: Request): boolean => {
+    const body = req.body as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object') return false;
+    return Boolean(
+      (typeof body.imageBase64 === 'string' && body.imageBase64.length > 0) ||
+        (typeof body.fileBase64 === 'string' && body.fileBase64.length > 0) ||
+        (typeof body.screenBase64 === 'string' && body.screenBase64.length > 0) ||
+        (typeof body.audioBase64 === 'string' && body.audioBase64.length > 0)
+    );
+  };
+
+  const standardAiLimiter = rateLimit({
+    windowMs: RATE_LIMIT_WINDOW_MS,
+    limit: 30,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    statusCode: 429,
+    message: {
+      error: 'Έχεις κάνει πολλά αιτήματα σε σύντομο διάστημα. Περίμενε λίγα λεπτά και δοκίμασε ξανά.',
+    },
+  });
+
+  const mediaAiLimiter = rateLimit({
+    windowMs: RATE_LIMIT_WINDOW_MS,
+    limit: 10,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    statusCode: 429,
+    skip: (req: Request) =>
+      !req.originalUrl.startsWith('/api/speech/transcribe') && !hasMediaPayload(req),
+    message: {
+      error:
+        'Έχεις στείλει πολλά αρχεία (εικόνες, PDF ή ήχο) σε σύντομο διάστημα. Περίμενε λίγα λεπτά και δοκίμασε ξανά.',
+    },
+  });
+
+  app.use(
+    [
+      '/api/start-task',
+      '/api/break-down-step',
+      '/api/adaptive-cards',
+      '/api/simplify-card',
+      '/api/study',
+      '/api/prioritize',
+      '/api/weekly-schedule',
+      '/api/buddy',
+      '/api/speech',
+    ],
+    standardAiLimiter
+  );
+
+  app.use(
+    [
+      '/api/start-task',
+      '/api/adaptive-cards',
+      '/api/study/quiz',
+      '/api/study/solve',
+      '/api/buddy/analyze',
+      '/api/buddy/friction-report',
+      '/api/speech/transcribe',
+    ],
+    mediaAiLimiter
+  );
 
   const hfa = setupMitosHfa(app);
 
@@ -391,10 +526,12 @@ ${energyNote}
       });
 
       const response = await generateContentWithFallback({
+        endpoint: '/api/start-task',
         contents: { parts },
         config: {
           systemInstruction: buildAdaptiveEngineDirectives(profile),
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          maxOutputTokens: 2048,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -476,6 +613,7 @@ ${energyNote}
       }
 
       const response = await generateContentWithFallback({
+        endpoint: '/api/break-down-step',
         contents: `Ο χρήστης δυσκολεύεται με το εξής βήμα:
 Τίτλος: «${stepTitle || ''}»
 Οδηγία: «${stepInstruction || ''}»
@@ -486,6 +624,7 @@ ${energyNote}
         config: {
           systemInstruction: buildAdaptiveEngineDirectives({ ...profile, stepGranularity: 'micro' }),
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          maxOutputTokens: 2048,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -639,10 +778,12 @@ ${trimmedText ? `\nΚείμενο:\n${trimmedText}` : '\nΔιάβασε με α�
       }
 
       const response = await generateContentWithFallback({
+        endpoint: '/api/adaptive-cards',
         contents: { parts },
         config: {
           systemInstruction: buildAdaptiveEngineDirectives(profile),
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          maxOutputTokens: needsOcrExtraction ? 3072 : 2048,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -699,6 +840,7 @@ ${trimmedText ? `\nΚείμενο:\n${trimmedText}` : '\nΔιάβασε με α�
           : 'Ξαναγράψε την κάρτα με ΑΚΟΜΗ ΠΙΟ ΑΠΛΗ, σύντομη και κυριολεκτική διατύπωση (πολύ μικρές προτάσεις, απλές λέξεις, χωρίς διπλές αρνήσεις), διατηρώντας το ακριβές νόημα του πρωτοτύπου.';
 
       const response = await generateContentWithFallback({
+        endpoint: '/api/simplify-card',
         contents: `Τρέχουσα κάρτα:
 Τίτλος: ${card.heading}
 Κείμενο: ${card.body}
@@ -711,6 +853,7 @@ ${trimmedText ? `\nΚείμενο:\n${trimmedText}` : '\nΔιάβασε με α�
             languageLevel: mode === 'simpler' ? 'very-simple' : profile?.languageLevel,
           }),
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          maxOutputTokens: 2048,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -764,6 +907,7 @@ ${trimmedText ? `\nΚείμενο:\n${trimmedText}` : '\nΔιάβασε με α�
       }
 
       const response = await generateContentWithFallback({
+        endpoint: '/api/study/active-recall',
         contents: `Αξιολόγησε την ενεργή ανάκληση του χρήστη με ήπιο, ενθαρρυντικό τρόπο.
 Ερώτηση / Έννοια: ${(prompt || '').trim()}
 Σωστό περιεχόμενο αναφοράς: ${referenceAnswer.trim()}
@@ -777,6 +921,7 @@ ${trimmedText ? `\nΚείμενο:\n${trimmedText}` : '\nΔιάβασε με α�
         config: {
           systemInstruction: buildAdaptiveEngineDirectives(profile),
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          maxOutputTokens: 2048,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -838,10 +983,12 @@ ${text?.trim() ? `\nΥλικό:\n${text.trim()}` : '\nΧρησιμοποίησε
       });
 
       const response = await generateContentWithFallback({
+        endpoint: '/api/study/quiz',
         contents: [{ role: 'user', parts }],
         config: {
           systemInstruction: buildAdaptiveEngineDirectives(profile),
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          maxOutputTokens: 2048,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -905,6 +1052,7 @@ ${text?.trim() ? `\nΥλικό:\n${text.trim()}` : '\nΧρησιμοποίησε
       // Mode B: Simplify a single step when user clicks «Δεν το κατάλαβα»
       if (simplifyStepText?.trim()) {
         const response = await generateContentWithFallback({
+          endpoint: '/api/study/solve',
           contents: `Ο μαθητής πάτησε «Δεν το κατάλαβα» για το εξής βήμα επίλυσης:
 Βήμα: ${simplifyStepTitle || ''}
 Εξήγηση: ${simplifyStepText}
@@ -916,6 +1064,7 @@ ${text?.trim() ? `\nΥλικό:\n${text.trim()}` : '\nΧρησιμοποίησε
               languageLevel: 'very-simple',
             }),
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            maxOutputTokens: 2048,
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
@@ -952,10 +1101,12 @@ ${problemText?.trim() ? `\nΆσκηση:\n${problemText.trim()}` : '\nΔιάβα
       });
 
       const response = await generateContentWithFallback({
+        endpoint: '/api/study/solve',
         contents: [{ role: 'user', parts }],
         config: {
           systemInstruction: buildAdaptiveEngineDirectives(profile),
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          maxOutputTokens: 2048,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1045,6 +1196,7 @@ ${problemText?.trim() ? `\nΆσκηση:\n${problemText.trim()}` : '\nΔιάβα
       }
 
       const response = await generateContentWithFallback({
+        endpoint: '/api/prioritize',
         contents: `Καταγραφή σκέψεων και εκκρεμοτήτων χρήστη (χωρίς ταξινόμηση):
 «${brainDump.trim()}»
 
@@ -1061,6 +1213,7 @@ ${extraContext.join('\n')}
         config: {
           systemInstruction: buildAdaptiveEngineDirectives(profile),
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          maxOutputTokens: 2048,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1168,6 +1321,7 @@ ${extraContext.join('\n')}
           : '';
 
       const response = await generateContentWithFallback({
+        endpoint: '/api/weekly-schedule/memory-prompts',
         contents: `Ο χρήστης ετοιμάζει το εβδομαδιαίο του πρόγραμμα για τις ημέρες: ${daysList}.
 Επίπεδο ενέργειας: ${energyLevel || 'medium'}.
 Προφίλ / Ιδιότητα / Σπουδές χρήστη: ${userRole ? `«${userRole}»` : 'Δεν δηλώθηκε συγκεκριμένη ιδιότητα ακόμα'}.
@@ -1187,6 +1341,7 @@ ${prevBlock}
         config: {
           systemInstruction: buildAdaptiveEngineDirectives(profile),
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          maxOutputTokens: 2048,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1318,6 +1473,7 @@ ${prevBlock}
           : '';
 
       const response = await generateContentWithFallback({
+        endpoint: '/api/weekly-schedule/generate',
         contents: `Φτιάξε ένα ήρεμο, ρεαλιστικό εβδομαδιαίο πρόγραμμα για τις ημέρες: ${daysArr.join(', ')}.
 Επίπεδο ενέργειας χρήστη: ${energyLevel || 'medium'}.
 Προφίλ χρήστη: ${(profile?.userContext || '').trim() || 'Γενικό προφίλ'}.
@@ -1335,6 +1491,7 @@ ${excludedBlock}
         config: {
           systemInstruction: buildAdaptiveEngineDirectives(profile),
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          maxOutputTokens: 4096,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1483,10 +1640,12 @@ ${historyText ? `\nΠρόσφατη συνομιλία:\n${historyText}` : ''}
       });
 
       const response = await generateContentWithFallback({
+        endpoint: '/api/buddy/analyze',
         contents: { parts },
         config: {
           systemInstruction: buildAdaptiveEngineDirectives(profile),
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          maxOutputTokens: 2048,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1588,10 +1747,12 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
       });
 
       const response = await generateContentWithFallback({
+        endpoint: '/api/buddy/friction-report',
         contents: { parts },
         config: {
           systemInstruction: buildAdaptiveEngineDirectives(profile),
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          maxOutputTokens: 2048,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -1651,16 +1812,19 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
 
       let response;
       try {
+        consumeDailyGeminiQuota();
         const aiBeta = getGenAIClient('v1beta');
         response = await aiBeta.models.generateContent({
           model: 'gemini-3.5-transcribe',
           contents,
         });
+        logGeminiUsage('/api/speech/transcribe', 'gemini-3.5-transcribe', response.usageMetadata);
       } catch (err) {
         if (!isModelNotFoundError(err) && !isQuotaOrRateLimitError(err)) {
           throw err;
         }
         response = await generateContentWithFallback({
+          endpoint: '/api/speech/transcribe',
           contents,
           config: {
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -1678,8 +1842,16 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
   // SPEECH: Always-Greek Ultra-Fast TTS (/api/speech/greek-tts + Gemini TTS)
   // ---------------------------------------------------------------------------
   const SERVER_TTS_CACHE_LIMIT = 200;
-  const serverTtsPcmCache = new Map<string, Buffer>();
-  const serverGreekMp3Cache = new Map<string, Buffer>();
+  const SERVER_TTS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+  interface TtsCacheEntry<T> {
+    ts: number;
+    value: T;
+  }
+
+  const serverTtsPcmCache = new Map<string, TtsCacheEntry<Buffer>>();
+  const serverGreekMp3Cache = new Map<string, TtsCacheEntry<Buffer>>();
+  const serverTtsUnaryCache = new Map<string, TtsCacheEntry<{ audioBase64: string; mimeType: string }>>();
 
   const normalizeGreekTtsText = (raw?: string): string =>
     (raw || '')
@@ -1689,6 +1861,34 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 1800);
+
+  const hashTtsTextKey = (normalizedText: string): string =>
+    crypto.createHash('sha256').update(normalizedText.toLowerCase()).digest('hex');
+
+  const getTtsLruCached = <T>(map: Map<string, TtsCacheEntry<T>>, key: string): T | null => {
+    const entry = map.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.ts > SERVER_TTS_CACHE_TTL_MS) {
+      map.delete(key);
+      return null;
+    }
+    map.delete(key);
+    map.set(key, entry);
+    return entry.value;
+  };
+
+  const setTtsLruCached = <T>(map: Map<string, TtsCacheEntry<T>>, key: string, value: T): void => {
+    if (Buffer.isBuffer(value) && value.length === 0) return;
+    if (map.has(key)) {
+      map.delete(key);
+    }
+    while (map.size >= SERVER_TTS_CACHE_LIMIT) {
+      const oldest = map.keys().next().value;
+      if (!oldest) break;
+      map.delete(oldest);
+    }
+    map.set(key, { ts: Date.now(), value });
+  };
 
   const splitTextForGreekMp3 = (text: string, maxLen = 175): string[] => {
     const clean = text.replace(/\s+/g, ' ').trim();
@@ -1738,17 +1938,9 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
     return chunks;
   };
 
-  const setMapLru = (map: Map<string, Buffer>, key: string, val: Buffer) => {
-    if (val.length === 0) return;
-    if (map.size >= SERVER_TTS_CACHE_LIMIT) {
-      const oldest = map.keys().next().value;
-      if (oldest) map.delete(oldest);
-    }
-    map.set(key, val);
-  };
-
   const fetchSingleGreekMp3 = async (chunk: string): Promise<Buffer> => {
-    const cached = serverGreekMp3Cache.get(chunk);
+    const chunkKey = hashTtsTextKey(chunk);
+    const cached = getTtsLruCached(serverGreekMp3Cache, chunkKey);
     if (cached) return cached;
 
     const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=el&client=tw-ob&q=${encodeURIComponent(chunk)}`;
@@ -1767,12 +1959,13 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
     if (buf.length < 64) {
       throw new Error('Empty Greek TTS audio buffer');
     }
-    setMapLru(serverGreekMp3Cache, chunk, buf);
+    setTtsLruCached(serverGreekMp3Cache, chunkKey, buf);
     return buf;
   };
 
   const synthesizeNativeGreekMp3 = async (cleanText: string): Promise<Buffer> => {
-    const cachedFull = serverGreekMp3Cache.get(cleanText);
+    const fullKey = hashTtsTextKey(cleanText);
+    const cachedFull = getTtsLruCached(serverGreekMp3Cache, fullKey);
     if (cachedFull) return cachedFull;
 
     const chunks = splitTextForGreekMp3(cleanText, 175);
@@ -1782,7 +1975,7 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
     }
     const merged = Buffer.concat(buffers);
     if (chunks.length > 1) {
-      setMapLru(serverGreekMp3Cache, cleanText, merged);
+      setTtsLruCached(serverGreekMp3Cache, fullKey, merged);
     }
     return merged;
   };
@@ -1840,7 +2033,8 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
         return res.status(400).json({ error: 'Δεν υπάρχει κείμενο για φωνητική ανάγνωση.' });
       }
 
-      const cached = serverTtsPcmCache.get(cleanText);
+      const cacheKey = hashTtsTextKey(cleanText);
+      const cached = getTtsLruCached(serverTtsPcmCache, cacheKey);
       if (cached) {
         res.setHeader('Content-Type', 'application/octet-stream');
         res.setHeader('X-Audio-Sample-Rate', '24000');
@@ -1852,12 +2046,14 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
       const ttsRequest = buildGreekTtsRequest(cleanText);
       let responseStream;
       try {
+        consumeDailyGeminiQuota();
         const aiBeta = getGenAIClient('v1beta');
         responseStream = await aiBeta.models.generateContentStream(ttsRequest);
       } catch (err) {
         if (!isModelNotFoundError(err)) {
           throw err;
         }
+        consumeDailyGeminiQuota();
         const ai = getGenAIClient();
         responseStream = await ai.models.generateContentStream(ttsRequest);
       }
@@ -1870,11 +2066,17 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
       const collected: Buffer[] = [];
       let isFirstChunk = true;
       let clientClosed = false;
+      let lastUsageMetadata:
+        | { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number }
+        | undefined;
       req.on('close', () => {
         clientClosed = true;
       });
 
       for await (const chunk of responseStream) {
+        if (chunk.usageMetadata) {
+          lastUsageMetadata = chunk.usageMetadata;
+        }
         if (clientClosed) break;
         const data = chunk.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
         if (!data) continue;
@@ -1893,11 +2095,13 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
         }
       }
 
+      logGeminiUsage('/api/speech/tts-stream', ttsRequest.model, lastUsageMetadata);
+
       if (!clientClosed) {
         res.end();
       }
       if (collected.length > 0 && !clientClosed) {
-        setMapLru(serverTtsPcmCache, cleanText, Buffer.concat(collected));
+        setTtsLruCached(serverTtsPcmCache, cacheKey, Buffer.concat(collected));
       }
     } catch (err) {
       if (!res.headersSent) {
@@ -1917,12 +2121,21 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
         return res.status(400).json({ error: 'Δεν υπάρχει κείμενο για φωνητική ανάγνωση.' });
       }
 
+      const cacheKey = hashTtsTextKey(cleanText);
+      const cachedAudio = getTtsLruCached(serverTtsUnaryCache, cacheKey);
+      if (cachedAudio) {
+        res.json(cachedAudio);
+        return;
+      }
+
       try {
         const mp3Buffer = await synthesizeNativeGreekMp3(cleanText);
-        res.json({
+        const payload = {
           audioBase64: mp3Buffer.toString('base64'),
           mimeType: 'audio/mpeg',
-        });
+        };
+        setTtsLruCached(serverTtsUnaryCache, cacheKey, payload);
+        res.json(payload);
         return;
       } catch {
         // Fallback to Gemini TTS only if native Greek MP3 synthesis fails
@@ -1931,21 +2144,27 @@ URL: ${pageUrl || 'Δεν δηλώθηκε'}
       const ttsRequest = buildGreekTtsRequest(cleanText);
       let response;
       try {
+        consumeDailyGeminiQuota();
         const aiBeta = getGenAIClient('v1beta');
         response = await aiBeta.models.generateContent(ttsRequest);
       } catch (err) {
         if (!isModelNotFoundError(err)) {
           throw err;
         }
+        consumeDailyGeminiQuota();
         const ai = getGenAIClient();
         response = await ai.models.generateContent(ttsRequest);
       }
+
+      logGeminiUsage('/api/speech/tts', ttsRequest.model, response.usageMetadata);
 
       const audioBase64 = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
       if (!audioBase64) {
         throw new Error('Δεν επιστράφηκε ήχος από την υπηρεσία φωνητικής ανάγνωσης.');
       }
-      res.json({ audioBase64, mimeType: 'audio/wav' });
+      const payload = { audioBase64, mimeType: 'audio/wav' };
+      setTtsLruCached(serverTtsUnaryCache, cacheKey, payload);
+      res.json(payload);
     } catch (err) {
       handleApiError(res, err);
     }

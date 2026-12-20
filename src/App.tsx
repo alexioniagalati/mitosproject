@@ -69,8 +69,13 @@ export default function App() {
   const [personalisePage, setPersonalisePage] = useState<1 | 2>(1);
   const [guideInitialTask, setGuideInitialTask] = useState<string | undefined>(undefined);
 
-  // Entry stage: 1. Create Profile (auth) -> 2. Choose Version (version) -> 3. 7-Step Setup (onboarding) -> Main App
-  const [entryStage, setEntryStage] = useState<'auth' | 'version' | 'onboarding' | 'app'>('auth');
+  // Entry stage: if user signed in with Remember me, keep them signed in automatically
+  const [entryStage, setEntryStage] = useState<'auth' | 'version' | 'onboarding' | 'app'>(() => {
+    if (profile.hasAuthenticated && profile.rememberMe) {
+      return profile.hasCompletedSetup ? 'app' : 'version';
+    }
+    return 'auth';
+  });
   const [authInitialTab, setAuthInitialTab] = useState<'signin' | 'signup' | 'pair_code'>('signup');
   const [versionPickerFlow, setVersionPickerFlow] = useState<'onboarding' | 'switch'>('onboarding');
 
@@ -395,32 +400,33 @@ export default function App() {
           <AuthEntryView
             profile={profile}
             initialTab={authInitialTab}
-            onAuthenticatedNewUser={(email, displayName) => {
+            onAuthenticatedNewUser={(email, displayName, rememberMe) => {
               updateProfile({
                 hasAuthenticated: true,
                 hasCompletedSetup: false,
-                rememberMe: true,
+                rememberMe,
                 account: {
                   method: 'email',
                   identifier: email,
                   displayName,
-                  rememberMe: true,
+                  rememberMe,
                   createdAt: new Date().toISOString(),
                 },
               });
               setVersionPickerFlow('onboarding');
               setEntryStage('version');
             }}
-            onAuthenticatedExistingUser={(email, displayName, loadedProfile) => {
+            onAuthenticatedExistingUser={(email, displayName, loadedProfile, rememberMe) => {
               if (loadedProfile) {
                 replaceProfile({
                   ...loadedProfile,
                   hasAuthenticated: true,
+                  rememberMe,
                   account: {
                     method: 'email',
                     identifier: email,
                     displayName: loadedProfile.account?.displayName || displayName,
-                    rememberMe: true,
+                    rememberMe,
                     createdAt: loadedProfile.account?.createdAt || new Date().toISOString(),
                   },
                 });
@@ -429,11 +435,12 @@ export default function App() {
               } else {
                 updateProfile({
                   hasAuthenticated: true,
+                  rememberMe,
                   account: {
                     method: 'email',
                     identifier: email,
                     displayName,
-                    rememberMe: true,
+                    rememberMe,
                     createdAt: new Date().toISOString(),
                   },
                 });
@@ -446,6 +453,7 @@ export default function App() {
                 ...loadedProfile,
                 hasAuthenticated: true,
                 hasCompletedSetup: true,
+                rememberMe: true,
                 account: {
                   method: 'pair_code',
                   identifier: `Κωδικός ${pairCode}`,
@@ -464,8 +472,8 @@ export default function App() {
               setEntryStage('app');
               setActiveView('home');
             }}
-            onContinueOfflineGuest={() => {
-              updateProfile({ hasAuthenticated: true });
+            onContinueOfflineGuest={(rememberMe) => {
+              updateProfile({ hasAuthenticated: true, rememberMe });
               setVersionPickerFlow('onboarding');
               setEntryStage('version');
             }}

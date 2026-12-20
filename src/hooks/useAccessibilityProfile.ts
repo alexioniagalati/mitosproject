@@ -143,7 +143,17 @@ function loadSavedProfile(): AccessibilityProfile {
     const fromSession = parseProfileJson(window.sessionStorage.getItem(SESSION_PROFILE_STORAGE_KEY));
     if (fromSession) return fromSession;
     const fromLocal = parseProfileJson(window.localStorage.getItem(PROFILE_STORAGE_KEY));
-    if (fromLocal) return fromLocal;
+    if (fromLocal) {
+      if (!fromLocal.rememberMe) {
+        return {
+          ...fromLocal,
+          account: null,
+          hasAuthenticated: false,
+          rememberMe: false,
+        };
+      }
+      return fromLocal;
+    }
     return DEFAULT_PROFILE;
   } catch {
     return DEFAULT_PROFILE;
@@ -156,14 +166,14 @@ export function useAccessibilityProfile() {
   useEffect(() => {
     try {
       window.sessionStorage.setItem(SESSION_PROFILE_STORAGE_KEY, JSON.stringify(profile));
-      const persistentCopy: AccessibilityProfile =
-        profile.account && !profile.rememberMe
-          ? {
-              ...profile,
-              account: null,
-              rememberMe: false,
-            }
-          : profile;
+      const persistentCopy: AccessibilityProfile = !profile.rememberMe
+        ? {
+            ...profile,
+            account: null,
+            hasAuthenticated: false,
+            rememberMe: false,
+          }
+        : profile;
       window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(persistentCopy));
       if (profile.account?.identifier && !profile.localOnlyMode) {
         void syncService.pushProfile(profile.account.identifier, profile);

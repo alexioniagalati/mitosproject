@@ -38,6 +38,15 @@ import type {
 } from '../types/accessibility';
 import { MITOS_MODES, getTodayIsoDate } from '../utils/mitosModes';
 import {
+  AMBIENT_NOISE_OPTIONS,
+  getAmbientNoiseState,
+  setAmbientNoiseVolume,
+  startAmbientNoise,
+  stopAmbientNoise,
+  subscribeAmbientNoise,
+  type AmbientNoiseType,
+} from '../utils/ambientNoise';
+import {
   createAdaptiveCardsApi,
   evaluateActiveRecallApi,
   generateStudyQuizApi,
@@ -191,11 +200,10 @@ function NonStudyModeModule({
   const [secondsLeft, setSecondsLeft] = useState<number>((profile.mode === 'parents' ? 5 : 25) * 60);
   const [running, setRunning] = useState<boolean>(false);
 
-  /* --- WORKERS: Real Web Audio White Noise Toggle + 2-Minute Reset --- */
-  const [whiteNoiseOn, setWhiteNoiseOn] = useState(false);
-  const [whiteNoiseVolume, setWhiteNoiseVolume] = useState(0.18);
-  const noiseCtxRef = useRef<AudioContext | null>(null);
-  const noiseGainRef = useRef<GainNode | null>(null);
+  /* --- WORKERS: Shared 4-Sound Ambient Noise Selector + 2-Minute Reset --- */
+  const initialAmbient = getAmbientNoiseState();
+  const [activeAmbient, setActiveAmbient] = useState<AmbientNoiseType | null>(initialAmbient.type);
+  const [ambientVolume, setAmbientVolume] = useState<number>(initialAmbient.volume);
 
   const [reset2MinRunning, setReset2MinRunning] = useState(false);
   const [reset2MinSeconds, setReset2MinSeconds] = useState(120);
@@ -209,64 +217,13 @@ function NonStudyModeModule({
   const [newHabitDraft, setNewHabitDraft] = useState('');
   const habits: TrackedHabitItem[] = deriveInitialHabits(profile);
 
-  // Sync White Noise Web Audio Generator cleanly
+  // Stay in sync with TopBar AmbientNoiseControl
   useEffect(() => {
-    if (!whiteNoiseOn) {
-      if (noiseCtxRef.current) {
-        void noiseCtxRef.current.close();
-        noiseCtxRef.current = null;
-        noiseGainRef.current = null;
-      }
-      return;
-    }
-
-    try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new AudioCtx();
-      const bufferSize = ctx.sampleRate * 2;
-      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        data[i] = Math.random() * 2 - 1;
-      }
-
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.loop = true;
-
-      // Soft lowpass filter so white noise feels warm and non-harsh
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 1800;
-
-      const gain = ctx.createGain();
-      gain.gain.value = whiteNoiseVolume;
-
-      source.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-      source.start();
-
-      noiseCtxRef.current = ctx;
-      noiseGainRef.current = gain;
-    } catch {
-      setWhiteNoiseOn(false);
-    }
-
-    return () => {
-      if (noiseCtxRef.current) {
-        void noiseCtxRef.current.close();
-        noiseCtxRef.current = null;
-        noiseGainRef.current = null;
-      }
-    };
-  }, [whiteNoiseOn]);
-
-  useEffect(() => {
-    if (noiseGainRef.current) {
-      noiseGainRef.current.gain.value = whiteNoiseVolume;
-    }
-  }, [whiteNoiseVolume]);
+    return subscribeAmbientNoise((state) => {
+      setActiveAmbient(state.type);
+      setAmbientVolume(state.volume);
+    });
+  }, []);
 
   // Main Focus / Parents 5-min Calm Timer tick
   useEffect(() => {
@@ -718,47 +675,86 @@ function NonStudyModeModule({
             </div>
           </section>
 
-          {/* White Noise Toggle */}
+          {/* Ambient Focus & Relaxation Sounds (White / Pink / Brown / Green) */}
           <section
-            className="p-5 rounded-[26px] border space-y-3"
+            className="p-5 rounded-[26px] border space-y-3.5"
             style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
           >
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-extrabold" style={{ color: 'var(--brand-ink)' }}>
-                  Λευκός Θόρυβος (White Noise)
+                  Ήχοι Εστίασης & Χαλάρωσης
                 </h2>
                 <p className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  Απαλός φιλτραρισμένος ήχος υποβάθρου για απομόνωση από διακοπές.
+                  Διάλεξε ήχο υποβάθρου για απομόνωση, ισορροπία, βαθιά εστίαση ή χαλάρωση.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setWhiteNoiseOn((v) => !v)}
-                aria-pressed={whiteNoiseOn}
-                className="min-h-[56px] px-5 rounded-2xl font-extrabold text-sm inline-flex items-center gap-2 cursor-pointer shrink-0"
-                style={{
-                  backgroundColor: whiteNoiseOn ? 'var(--tile-guide-sub)' : 'var(--bg-subtle)',
-                  color: whiteNoiseOn ? '#FFFFFF' : 'var(--brand-ink)',
-                }}
-              >
-                {whiteNoiseOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
-                <span>{whiteNoiseOn ? 'Ενεργός' : 'Ενεργοποίηση'}</span>
-              </button>
+              {activeAmbient && (
+                <button
+                  type="button"
+                  onClick={() => stopAmbientNoise()}
+                  className="min-h-[48px] px-4 rounded-2xl font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: 'var(--tile-todo-bg)',
+                    color: 'var(--tile-todo-sub)',
+                  }}
+                >
+                  <VolumeX className="w-4 h-4" />
+                  <span>Διακοπή</span>
+                </button>
+              )}
             </div>
-            {whiteNoiseOn && (
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {AMBIENT_NOISE_OPTIONS.map((opt) => {
+                const selected = activeAmbient === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      if (selected) {
+                        stopAmbientNoise();
+                      } else {
+                        startAmbientNoise(opt.id, ambientVolume);
+                      }
+                    }}
+                    aria-pressed={selected}
+                    className="min-h-[72px] p-3.5 rounded-2xl border-2 text-left cursor-pointer transition-colors space-y-0.5"
+                    style={{
+                      backgroundColor: selected ? opt.tileBgVar : 'var(--bg-subtle)',
+                      borderColor: selected ? opt.tileSubVar : 'transparent',
+                      color: selected ? opt.tileSubVar : 'var(--text-primary)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-extrabold">{opt.label}</span>
+                      {selected && <Volume2 className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                    </div>
+                    <div
+                      className="text-xs font-bold"
+                      style={{ color: selected ? opt.tileSubVar : 'var(--text-secondary)' }}
+                    >
+                      {opt.subtitle}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeAmbient && (
               <div className="space-y-1">
                 <label className="text-xs font-bold" htmlFor="wn-vol">
-                  Ένταση ήχου ({Math.round(whiteNoiseVolume * 100)}%)
+                  Ένταση ήχου ({Math.round(ambientVolume * 100)}%)
                 </label>
                 <input
                   id="wn-vol"
                   type="range"
                   min={0.05}
-                  max={0.45}
-                  step={0.02}
-                  value={whiteNoiseVolume}
-                  onChange={(e) => setWhiteNoiseVolume(Number(e.target.value))}
+                  max={1}
+                  step={0.05}
+                  value={ambientVolume}
+                  onChange={(e) => setAmbientNoiseVolume(Number(e.target.value))}
                   className="w-full cursor-pointer"
                 />
               </div>

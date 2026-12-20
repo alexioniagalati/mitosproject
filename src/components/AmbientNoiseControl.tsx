@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import { AudioLines, Volume2, VolumeX, X } from 'lucide-react';
 import {
+  AMBIENT_NOISE_OPTIONS,
   getAmbientNoiseState,
   setAmbientNoiseVolume,
   startAmbientNoise,
   stopAmbientNoise,
+  subscribeAmbientNoise,
   type AmbientNoiseType,
 } from '../utils/ambientNoise';
 
@@ -14,6 +16,14 @@ export function AmbientNoiseControl() {
   const [activeNoise, setActiveNoise] = useState<AmbientNoiseType | null>(initial.type);
   const [volume, setVolume] = useState<number>(initial.volume);
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  // Stay synced if another module starts/stops or adjusts ambient sound
+  useEffect(() => {
+    return subscribeAmbientNoise((state) => {
+      setActiveNoise(state.type);
+      setVolume(state.volume);
+    });
+  }, []);
 
   // Close popover on outside click or Escape (keeps audio playing smoothly)
   useEffect(() => {
@@ -41,18 +51,13 @@ export function AmbientNoiseControl() {
   const handleSelectNoise = (type: AmbientNoiseType) => {
     if (activeNoise === type) {
       stopAmbientNoise();
-      setActiveNoise(null);
       return;
     }
-    const ok = startAmbientNoise(type, volume);
-    if (ok) {
-      setActiveNoise(type);
-    }
+    startAmbientNoise(type, volume);
   };
 
   const handleStop = () => {
     stopAmbientNoise();
-    setActiveNoise(null);
   };
 
   const handleVolumeChange = (nextVal: number) => {
@@ -60,7 +65,8 @@ export function AmbientNoiseControl() {
     setAmbientNoiseVolume(nextVal);
   };
 
-  const isPlaying = activeNoise !== null;
+  const activeMeta = AMBIENT_NOISE_OPTIONS.find((opt) => opt.id === activeNoise) || null;
+  const isPlaying = activeMeta !== null;
 
   return (
     <div ref={containerRef} className="relative">
@@ -70,28 +76,26 @@ export function AmbientNoiseControl() {
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={
-          activeNoise === 'brown'
-            ? 'Brown Noise ενεργό'
-            : activeNoise === 'pink'
-            ? 'Pink Noise ενεργό'
-            : 'Ήχος εστίασης Brown ή Pink Noise'
+          activeMeta
+            ? `Ήχος ${activeMeta.fullLabel} ενεργός`
+            : 'Ήχοι εστίασης και χαλάρωσης: White, Pink, Brown ή Green'
         }
-        className="h-12 px-3.5 rounded-full inline-flex items-center gap-1.5 text-xs font-extrabold font-display cursor-pointer transition-transform active:scale-95 whitespace-nowrap"
+        className="h-11 px-3.5 rounded-full inline-flex items-center gap-1.5 text-xs font-extrabold font-display cursor-pointer transition-transform active:scale-95 whitespace-nowrap"
         style={{
-          backgroundColor: isPlaying ? 'var(--tile-guide-bg)' : 'var(--icon-circle-bg)',
-          color: isPlaying ? 'var(--tile-guide-sub)' : 'var(--icon-circle-fg)',
-          border: isPlaying ? '2px solid var(--tile-guide-sub)' : '2px solid transparent',
+          backgroundColor: isPlaying ? activeMeta.tileBgVar : 'var(--icon-circle-bg)',
+          color: isPlaying ? activeMeta.tileSubVar : 'var(--icon-circle-fg)',
+          border: isPlaying ? `2px solid ${activeMeta.tileSubVar}` : '2px solid transparent',
         }}
       >
         <AudioLines className="w-4 h-4 shrink-0" aria-hidden="true" />
-        <span>{activeNoise === 'brown' ? 'Brown' : activeNoise === 'pink' ? 'Pink' : 'Ήχος'}</span>
+        <span>{activeMeta ? activeMeta.label : 'Ήχοι'}</span>
       </button>
 
       {open && (
         <div
           role="dialog"
-          aria-label="Ήχος εστίασης"
-          className="absolute right-0 mt-2 w-72 sm:w-80 z-50 p-4 rounded-[24px] border space-y-3.5 shadow-lg"
+          aria-label="Ήχοι εστίασης και χαλάρωσης"
+          className="absolute right-0 mt-2 w-72 sm:w-80 z-50 p-4 rounded-[24px] border space-y-3.5 shadow-lg text-left"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-strong)',
@@ -108,14 +112,14 @@ export function AmbientNoiseControl() {
                 className="text-sm font-extrabold font-display"
                 style={{ color: 'var(--brand-ink)' }}
               >
-                Ήχος εστίασης
+                Ήχοι υποβάθρου
               </span>
             </div>
             <button
               type="button"
               onClick={() => setOpen(false)}
-              aria-label="Κλείσιμο παραθύρου ήχου"
-              className="w-11 h-11 rounded-full flex items-center justify-center cursor-pointer shrink-0"
+              aria-label="Κλείσιμο παραθύρου ήχων"
+              className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer shrink-0"
               style={{
                 backgroundColor: 'var(--bg-subtle)',
                 color: 'var(--text-secondary)',
@@ -126,57 +130,33 @@ export function AmbientNoiseControl() {
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => handleSelectNoise('brown')}
-              aria-pressed={activeNoise === 'brown'}
-              className="p-3 rounded-[18px] border-2 text-left space-y-0.5 cursor-pointer transition-colors"
-              style={{
-                backgroundColor:
-                  activeNoise === 'brown' ? 'var(--tile-guide-bg)' : 'var(--bg-subtle)',
-                borderColor:
-                  activeNoise === 'brown' ? 'var(--tile-guide-sub)' : 'transparent',
-                color:
-                  activeNoise === 'brown' ? 'var(--tile-guide-sub)' : 'var(--text-primary)',
-              }}
-            >
-              <div className="text-sm font-extrabold font-display">Brown Noise</div>
-              <div
-                className="text-[11px] font-semibold leading-snug"
-                style={{
-                  color:
-                    activeNoise === 'brown' ? 'var(--tile-guide-sub)' : 'var(--text-secondary)',
-                }}
-              >
-                Βαθύς, ζεστός ήχος
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleSelectNoise('pink')}
-              aria-pressed={activeNoise === 'pink'}
-              className="p-3 rounded-[18px] border-2 text-left space-y-0.5 cursor-pointer transition-colors"
-              style={{
-                backgroundColor:
-                  activeNoise === 'pink' ? 'var(--tile-study-bg)' : 'var(--bg-subtle)',
-                borderColor:
-                  activeNoise === 'pink' ? 'var(--tile-study-sub)' : 'transparent',
-                color:
-                  activeNoise === 'pink' ? 'var(--tile-study-sub)' : 'var(--text-primary)',
-              }}
-            >
-              <div className="text-sm font-extrabold font-display">Pink Noise</div>
-              <div
-                className="text-[11px] font-semibold leading-snug"
-                style={{
-                  color:
-                    activeNoise === 'pink' ? 'var(--tile-study-sub)' : 'var(--text-secondary)',
-                }}
-              >
-                Απαλός, ισορροπημένος
-              </div>
-            </button>
+            {AMBIENT_NOISE_OPTIONS.map((opt) => {
+              const selected = activeNoise === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleSelectNoise(opt.id)}
+                  aria-pressed={selected}
+                  className="min-h-[68px] p-3 rounded-[18px] border-2 text-left space-y-0.5 cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: selected ? opt.tileBgVar : 'var(--bg-subtle)',
+                    borderColor: selected ? opt.tileSubVar : 'transparent',
+                    color: selected ? opt.tileSubVar : 'var(--text-primary)',
+                  }}
+                >
+                  <div className="text-sm font-extrabold font-display">{opt.label}</div>
+                  <div
+                    className="text-xs font-bold leading-snug"
+                    style={{
+                      color: selected ? opt.tileSubVar : 'var(--text-secondary)',
+                    }}
+                  >
+                    {opt.subtitle}
+                  </div>
+                </button>
+              );
+            })}
           </div>
 
           <div className="space-y-1.5">
@@ -198,7 +178,7 @@ export function AmbientNoiseControl() {
               max={1}
               step={0.05}
               value={volume}
-              aria-label="Ένταση ήχου εστίασης"
+              aria-label="Ένταση ήχου"
               onChange={(e) => handleVolumeChange(Number(e.target.value))}
               className="w-full accent-[#3d1c6e] cursor-pointer"
             />
