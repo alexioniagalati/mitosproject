@@ -3,66 +3,234 @@ export type StepGranularity = 'standard' | 'small' | 'micro';
 export type LanguageLevel = 'standard' | 'clear' | 'very-simple';
 export type FontChoice = 'atkinson' | 'nunito' | 'system';
 export type AacSymbolSet = 'arasaac' | 'mulberry' | 'custom' | 'off';
-export type TimerDuration = 15 | 25 | 0; // 0 = Ελεύθερο (step-based / free)
+export type TimerDuration = 15 | 25 | 0; // 0 = Ελεύθερο
 export type DifficultyId = 'vision' | 'hearing' | 'motor' | 'focus';
+
+export type MitosMode =
+  | 'kids_elementary'
+  | 'kids_highschool'
+  | 'university'
+  | 'elderly'
+  | 'workers'
+  | 'parents'
+  | 'general';
+
+export type UserRole = 'self' | 'caregiver';
+
+export type DisplayFontSize = 'normal' | 'large' | 'xlarge';
+export type DisplaySpacing = 'normal' | 'comfortable';
+export type DisplayFontFamily = 'clean' | 'bold_clear';
+export type DisplayThemeContrast = 'light' | 'cream' | 'dark' | 'high_contrast';
+export type NotesFormat = 'bullets' | 'cards' | 'paragraphs' | 'images_bold';
+
+export interface DisplayPrefs {
+  font_size: DisplayFontSize;
+  spacing: DisplaySpacing;
+  font_family: DisplayFontFamily;
+  theme_contrast: DisplayThemeContrast;
+  notes_format: NotesFormat;
+  freeTextPreferenceNote?: string;
+}
+
+export const DEFAULT_DISPLAY_PREFS: DisplayPrefs = {
+  font_size: 'normal',
+  spacing: 'normal',
+  font_family: 'clean',
+  theme_contrast: 'light',
+  notes_format: 'bullets',
+  freeTextPreferenceNote: '',
+};
+
+export type PriorityDomainId =
+  | 'health'
+  | 'family'
+  | 'work_study'
+  | 'home'
+  | 'pet'
+  | 'leisure';
+
+export const DEFAULT_PRIORITIES: PriorityDomainId[] = [
+  'health',
+  'family',
+  'work_study',
+  'home',
+  'pet',
+  'leisure',
+];
+
+export type AnchorCategory = 'meds' | 'pet_kids' | 'routine';
+
+export interface RecurringAnchor {
+  id: string;
+  title: string;
+  time: string; // e.g. "09:00" or "Μετά το πρωινό"
+  category: AnchorCategory;
+  days?: string[];
+  photoDataUrl?: string;
+}
+
+export interface MedicationItem {
+  id: string;
+  name: string;
+  timeOrContext: string;
+  photoDataUrl?: string;
+  priority: 'CRITICAL';
+  takenDates: string[]; // ISO YYYY-MM-DD dates when taken
+}
+
+export type SymbolPackChoice = 'default' | 'custom_symbols' | 'home_photos';
+
+export interface HomePhotoItem {
+  id: string;
+  label: string;
+  dataUrl: string;
+  createdAt: string;
+}
+
+export type DailyTaskStatus = 'pending' | 'done' | 'skipped' | 'tomorrow';
+
+export interface DailyTaskItem {
+  id: string;
+  title: string;
+  priority: 'CRITICAL' | 'high' | 'normal' | 'bonus';
+  domain?: PriorityDomainId;
+  timeSlot?: string;
+  estimatedMinutes: number;
+  status: DailyTaskStatus;
+  isCritical?: boolean;
+  medicationId?: string;
+  anchorId?: string;
+  photoDataUrl?: string;
+  createdAt: string;
+  completedAt?: string;
+}
+
+export type BuddyReaction =
+  | 'neutral'
+  | 'thumbs_up'
+  | 'happy'
+  | 'sad_empathetic'
+  | 'calm'
+  | 'reminder_wave';
+
+export interface AchievementRecord {
+  id: string;
+  label: string;
+  timestamp: string; // ISO
+  kind: 'step' | 'task' | 'med' | 'checkin' | 'study' | 'anchor';
+}
+
+export interface SosContact {
+  id: string;
+  name: string;
+  phone: string;
+  relation: string;
+}
+
+export type CaregiverShareLevel = 'full' | 'essentials_only';
+export type LocationTrackingMode = 'off' | 'sos_inactivity' | 'live';
+
+export interface SharedLocationSnapshot {
+  lat: number;
+  lng: number;
+  accuracyMeters?: number;
+  updatedAt: string;
+  label?: string;
+}
+
+export interface CaregiverNotification {
+  id: string;
+  type: 'sos' | 'inactivity_sos' | 'location_change' | 'praise' | 'info';
+  message: string;
+  createdAt: string;
+  location?: SharedLocationSnapshot;
+  acknowledged?: boolean;
+}
+
+export interface JointStudyConstraints {
+  startWindow: string; // e.g. "16:00"
+  endWindow: string; // e.g. "18:30"
+  totalRequiredMinutes: number;
+  preferredTimerPreset: '15_5' | '25_5';
+  subjects: string[];
+}
+
+export interface CaregiverConfig {
+  enabled: boolean;
+  isPaired: boolean;
+  isMinorOrVulnerable: boolean;
+  pinHash: string | null;
+  pairCode: string | null;
+  pairedCaregiverName?: string;
+  sosContacts: SosContact[];
+  shareLevel: CaregiverShareLevel;
+  locationMode: LocationTrackingMode;
+  locationDisclosureAccepted: boolean;
+  lastLocation: SharedLocationSnapshot | null;
+  inactivityThresholdMinutes: number;
+  lastActivityAt: string;
+  notifications: CaregiverNotification[];
+  jointStudyConstraints: JointStudyConstraints;
+}
+
+export const DEFAULT_CAREGIVER_CONFIG: CaregiverConfig = {
+  enabled: false,
+  isPaired: false,
+  isMinorOrVulnerable: false,
+  pinHash: null,
+  pairCode: null,
+  pairedCaregiverName: '',
+  sosContacts: [],
+  shareLevel: 'essentials_only',
+  locationMode: 'sos_inactivity',
+  locationDisclosureAccepted: false,
+  lastLocation: null,
+  inactivityThresholdMinutes: 180,
+  lastActivityAt: new Date().toISOString(),
+  notifications: [],
+  jointStudyConstraints: {
+    startWindow: '16:30',
+    endWindow: '18:30',
+    totalRequiredMinutes: 60,
+    preferredTimerPreset: '15_5',
+    subjects: ['Μαθηματικά', 'Γλώσσα'],
+  },
+};
+
 export type AppView =
   | 'home'
-  | 'start'
+  | 'start' // Button 1: active_step_view
+  | 'active-task' // Button 2: active_task_view
+  | 'schedule' // Button 3: full_schedule_view
+  | 'mode-module' // Button 4: Study / Focus / Companion module
+  | 'buddy'
+  | 'caregiver'
+  | 'personalise'
+  | 'privacy'
+  | 'lift-me-up'
+  // Legacy aliases retained so deep links or internal callers never break
   | 'read'
   | 'lost'
   | 'todo'
-  | 'buddy'
-  | 'personalise'
-  | 'privacy'
-  | 'survey'
-  | 'lift-me-up';
+  | 'survey';
+
 export type EnergyLevel = 'low' | 'medium' | 'high';
 
-export interface SurveyQuestion {
+export interface GroceryItem {
   id: string;
-  topicBadge: string;
-  question: string;
-  placeholder: string;
+  name: string;
+  quantity?: string;
+  checked: boolean;
+  photoDataUrl?: string;
+  addedBy?: string;
+  createdAt: string;
 }
 
-export const SURVEY_QUESTIONS: SurveyQuestion[] = [
-  {
-    id: 'q1',
-    topicBadge: '1. Διάβασμα & κείμενα',
-    question: '«Τι σε κουράζει ή σε δυσκολεύει περισσότερο όταν ανοίγεις ένα μεγάλο κείμενο στην οθόνη;»',
-    placeholder: 'π.χ. Μικρά γράμματα, μεγάλες παράγραφοι χωρίς διάλειμμα, δύσκολες λέξεις...',
-  },
-  {
-    id: 'q2',
-    topicBadge: '2. Εκκίνηση δουλειάς',
-    question: '«Τι συνήθως σε μπλοκάρει μπροστά σε μια μεγάλη δουλειά ή ακαταστασία;»',
-    placeholder: 'π.χ. Δεν ξέρω από πού να αρχίσω, με αγχώνει το σύνολο...',
-  },
-  {
-    id: 'q3',
-    topicBadge: '3. Ερεθίσματα οθόνης',
-    question: '«Τι σε βοηθάει να συγκεντρωθείς και τι σου αποσπά την προσοχή;»',
-    placeholder: 'π.χ. Ήρεμα χρώματα χωρίς κινήσεις, ένα στοιχείο κάθε φορά...',
-  },
-  {
-    id: 'q4',
-    topicBadge: '4. Επικοινωνία',
-    question: '«Πώς προτιμάς να εξηγείται μια οδηγία ή ένα νέο θέμα (αναλυτικά ή συνοπτικά);»',
-    placeholder: 'π.χ. Με πολύ σύντομες προτάσεις και ένα καθημερινό παράδειγμα...',
-  },
-  {
-    id: 'q5',
-    topicBadge: '5. Χρόνος & πίεση',
-    question: '«Πώς νιώθεις όταν βλέπεις χρονόμετρα ή προθεσμίες στη συγκέντρωση;»',
-    placeholder: 'π.χ. Με βοηθούν ήπια διαστήματα 15 λεπτών, ή προτιμώ χωρίς αντίστροφη μέτρηση...',
-  },
-  {
-    id: 'q6',
-    topicBadge: '6. Σημερινή ενέργεια',
-    question: '«Πώς θα περιέγραφες την ενέργεια και τη διάθεσή σου τώρα;»',
-    placeholder: 'π.χ. Λίγο κουρασμένος/η αλλά θέλω να κάνω ένα μικρό πρώτο βήμα...',
-  },
-];
+export interface TrackedHabitItem {
+  id: string;
+  label: string;
+  completedDates: string[]; // ISO YYYY-MM-DD
+}
 
 export interface TodoItem {
   id: string;
@@ -71,7 +239,7 @@ export interface TodoItem {
   createdAt: string;
 }
 
-export type AccountAuthMethod = 'email' | 'phone' | 'google';
+export type AccountAuthMethod = 'username' | 'pair_code' | 'email' | 'phone' | 'google';
 
 export interface UserAccountProfile {
   method: AccountAuthMethod;
@@ -138,7 +306,7 @@ export interface LiftMeUpPreferences {
 
 export const DEFAULT_LIFT_ME_UP: LiftMeUpPreferences = {
   useGoal: true,
-  goalText: 'Να νιώθω ότι η μελέτη είναι διαχειρίσιμη',
+  goalText: 'Να νιώθω ότι η μέρα μου είναι διαχειρίσιμη',
   useWhatFeelsHard: true,
   whatFeelsHardText: 'Το ξεκίνημα είναι το πιο δύσκολο',
   useInterests: false,
@@ -168,16 +336,38 @@ export const DEFAULT_HFA_ELIGIBLE_FIELDS: HfaAdaptiveField[] = [
 
 export interface AccessibilityProfile {
   hasCompletedSetup: boolean;
+  hasAuthenticated: boolean;
   account: UserAccountProfile | null;
   rememberMe: boolean;
+
+  // New 7-step Mitos onboarding & daily engine fields
+  role: UserRole;
+  mode: MitosMode;
+  display_prefs: DisplayPrefs;
+  modeAnswers: Record<string, string>;
+  priorities: PriorityDomainId[];
+  recurring_anchors: RecurringAnchor[];
+  takesMedications: boolean;
+  medications: MedicationItem[];
+  symbolPackChoice: SymbolPackChoice;
+  homePhotos: HomePhotoItem[];
+  dailyTasks: DailyTaskItem[];
+  groceryItems: GroceryItem[];
+  trackedHabits: TrackedHabitItem[];
+  energy_level: EnergyLevel;
+  lowEnergyDates: string[]; // YYYY-MM-DD dates when user chose low energy
+  achievements48h: AchievementRecord[];
+  caregiver: CaregiverConfig;
+
+  // Legacy/derived accessibility properties retained for full compatibility with existing TTS/AI/HFA
   difficulties: DifficultyId[];
   visualTheme: VisualTheme;
   fontFamily: FontChoice;
   easyReading: boolean;
-  fontScale: number; // 1.0 to 1.35
-  wordSpacing: number; // 0 to 0.25 (em)
-  letterSpacing: number; // 0 to 0.08 (em)
-  lineHeight: number; // 1.5 to 2.1
+  fontScale: number;
+  wordSpacing: number;
+  letterSpacing: number;
+  lineHeight: number;
   reduceMotion: boolean;
   readingGuide: boolean;
   simplifiedInterface: boolean;
@@ -193,43 +383,54 @@ export interface AccessibilityProfile {
   buddyEnabled: boolean;
   aacSymbolSet: AacSymbolSet;
 
-  // User life/study/work profile context (e.g. "Φοιτητής στο Χημικό, 1ο έτος")
   userContext: string;
-
-  // 6-question Personalization Survey
   surveyConsent: boolean;
   surveyAnswers: Record<string, string>;
 
-  // Task Timer & Sensory Alerts (Personalise Screen 2)
   timerEnabled: boolean;
   defaultTimerMinutes: TimerDuration;
   alertSound: boolean;
   alertScreenFlash: boolean;
   alertVibration: boolean;
 
-  // Privacy & Data Controls (Privacy_Data_01)
   privacyCameraTapOnly: boolean;
   privacyMicRecordingOnly: boolean;
   privacyMediaSharedOnly: boolean;
   privacyAutoDeleteMedia: boolean;
   localOnlyMode: boolean;
 
-  // @mitosteam/hfa-safe explicit opt-in controls (strictly separate from surveyConsent)
   hfaLearningConsent: boolean;
   hfaRawTextConsent: boolean;
   hfaEligibleFields: HfaAdaptiveField[];
 
-  // Customize My Buddy wardrobe & custom colours
   buddyCustomization: BuddyCustomization;
-
-  // Lift me up personalised encouragement preferences
   liftMeUp: LiftMeUpPreferences;
 }
 
 export const DEFAULT_PROFILE: AccessibilityProfile = {
   hasCompletedSetup: false,
+  hasAuthenticated: false,
   account: null,
-  rememberMe: false,
+  rememberMe: true,
+
+  role: 'self',
+  mode: 'general',
+  display_prefs: { ...DEFAULT_DISPLAY_PREFS },
+  modeAnswers: {},
+  priorities: [...DEFAULT_PRIORITIES],
+  recurring_anchors: [],
+  takesMedications: false,
+  medications: [],
+  symbolPackChoice: 'default',
+  homePhotos: [],
+  dailyTasks: [],
+  groceryItems: [],
+  trackedHabits: [],
+  energy_level: 'medium',
+  lowEnergyDates: [],
+  achievements48h: [],
+  caregiver: { ...DEFAULT_CAREGIVER_CONFIG },
+
   difficulties: [],
   visualTheme: 'light',
   fontFamily: 'atkinson',
@@ -237,7 +438,7 @@ export const DEFAULT_PROFILE: AccessibilityProfile = {
   fontScale: 1,
   wordSpacing: 0,
   letterSpacing: 0,
-  lineHeight: 1.65,
+  lineHeight: 1.4,
   reduceMotion: false,
   readingGuide: false,
   simplifiedInterface: false,
@@ -260,7 +461,7 @@ export const DEFAULT_PROFILE: AccessibilityProfile = {
   timerEnabled: true,
   defaultTimerMinutes: 15,
   alertSound: false,
-  alertScreenFlash: false,
+  alertScreenFlash: true,
   alertVibration: true,
 
   privacyCameraTapOnly: true,
@@ -276,84 +477,6 @@ export const DEFAULT_PROFILE: AccessibilityProfile = {
   buddyCustomization: { ...DEFAULT_BUDDY_CUSTOMIZATION },
   liftMeUp: { ...DEFAULT_LIFT_ME_UP },
 };
-
-export interface ProfilePreset {
-  id: string;
-  label: string;
-  description: string;
-  patch: Partial<AccessibilityProfile>;
-}
-
-// Strictly functional needs — never medical stereotypes
-export const FUNCTIONAL_PRESETS: ProfilePreset[] = [
-  {
-    id: 'readable-text',
-    label: 'Ευανάγνωστο κείμενο',
-    description: 'Μεγαλύτερα γράμματα, αυξημένα διαστήματα λέξεων και καθαρές, σύντομες προτάσεις.',
-    patch: {
-      fontFamily: 'atkinson',
-      easyReading: true,
-      fontScale: 1.15,
-      wordSpacing: 0.14,
-      letterSpacing: 0.04,
-      lineHeight: 1.9,
-      readingGuide: true,
-      highlightKeyConcepts: true,
-      avoidDoubleNegatives: true,
-      languageLevel: 'very-simple',
-      includeGlossary: true,
-    },
-  },
-  {
-    id: 'low-stimulation',
-    label: 'Χαμηλά οπτικά ερεθίσματα',
-    description: 'Ήπιο φόντο χαμηλής λάμψης, χωρίς κινήσεις και πιο ήσυχη διάταξη.',
-    patch: {
-      visualTheme: 'calm',
-      reduceMotion: true,
-      simplifiedInterface: true,
-      literalLanguage: true,
-      avoidDoubleNegatives: true,
-      languageLevel: 'clear',
-      aacSymbolSet: 'mulberry',
-    },
-  },
-  {
-    id: 'micro-steps',
-    label: 'Πολύ μικρά βήματα',
-    description: 'Διάσπαση κάθε εργασίας σε μικροσκοπικές ενέργειες 1–2 λεπτών χωρίς λίστες.',
-    patch: {
-      stepGranularity: 'micro',
-      highlightKeyConcepts: true,
-      includeExamples: true,
-      languageLevel: 'clear',
-      aacSymbolSet: 'arasaac',
-    },
-  },
-  {
-    id: 'color-contrast',
-    label: 'Υποστήριξη χρωμάτων & αντίθεσης',
-    description: 'Υψηλή αντίθεση, λεκτικές ενδείξεις χρωμάτων και εργαλεία αναγνώρισης χρώματος.',
-    patch: {
-      visualTheme: 'high-contrast',
-      fontScale: 1.15,
-      colorBlindSupport: true,
-      highlightKeyConcepts: true,
-      aacSymbolSet: 'mulberry',
-    },
-  },
-  {
-    id: 'audio-first',
-    label: 'Φωνητική υποστήριξη',
-    description: 'Αυτόματη φωνητική ανάγνωση καρτών και βημάτων, με καθαρή δομή.',
-    patch: {
-      autoReadAloud: true,
-      fontScale: 1.1,
-      lineHeight: 1.75,
-      languageLevel: 'clear',
-    },
-  },
-];
 
 // Mode 1: Task Decomposition
 export interface TaskStep {
@@ -395,6 +518,44 @@ export interface AdaptiveCardsResponse {
   summaryLine: string;
   originalExtractedText: string;
   cards: AdaptiveCard[];
+}
+
+// Study Enhancements (Batch 4)
+export interface ActiveRecallEvaluation {
+  recalledCorrectly: string[];
+  missedPoints: string[];
+  encouragingFeedback: string;
+  modelSummary: string;
+}
+
+export interface StudyQuizQuestion {
+  id: string;
+  type: 'multiple_choice' | 'matching' | 'short_answer' | 'visual_kids';
+  prompt: string;
+  options?: string[];
+  correctAnswer: string;
+  matchingPairs?: Array<{ left: string; right: string }>;
+  explanation: string;
+  symbolHint?: string;
+}
+
+export interface StudyQuizResponse {
+  title: string;
+  questions: StudyQuizQuestion[];
+}
+
+export interface StudySolverStep {
+  stepNumber: number;
+  title: string;
+  explanation: string;
+  simplerExplanation?: string;
+  formulaOrKey?: string;
+}
+
+export interface StudySolverResponse {
+  problemSummary: string;
+  steps: StudySolverStep[];
+  finalAnswer: string;
 }
 
 // Mode 3: Cognitive Offloading & Prioritization

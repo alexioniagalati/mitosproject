@@ -1,4 +1,4 @@
-import { ChevronLeft, Settings } from 'lucide-react';
+import { ChevronLeft, Settings, Shield, Layers } from 'lucide-react';
 import type { AppView } from '../types/accessibility';
 import { DockBuddyIcon, DockHomeIcon, DockSlidersIcon } from './MitosIcons';
 import { AmbientNoiseControl } from './AmbientNoiseControl';
@@ -7,6 +7,8 @@ interface MitosTopBarProps {
   activeView: AppView;
   centerBadge?: string;
   onBack: () => void;
+  onSwitchVersion?: () => void;
+  onOpenCaregiver: () => void;
   onOpenPrivacy: () => void;
 }
 
@@ -14,14 +16,17 @@ export function MitosTopBar({
   activeView,
   centerBadge,
   onBack,
+  onSwitchVersion,
+  onOpenCaregiver,
   onOpenPrivacy,
 }: MitosTopBarProps) {
   const isHome = activeView === 'home';
   const isPrivacy = activeView === 'privacy';
+  const isCaregiver = activeView === 'caregiver';
 
   return (
-    <header className="w-full max-w-5xl mx-auto px-5 pt-5 pb-2 grid grid-cols-3 items-center gap-2">
-      <div className="flex justify-start">
+    <header className="w-full max-w-5xl mx-auto px-4 sm:px-5 pt-4 pb-2 flex items-center justify-between gap-2">
+      <div className="flex items-center gap-2">
         {isHome ? (
           <span
             className="text-3xl font-extrabold tracking-tight select-none font-display"
@@ -43,37 +48,63 @@ export function MitosTopBar({
             <ChevronLeft className="w-6 h-6" aria-hidden="true" />
           </button>
         )}
-      </div>
 
-      {/* Centered optional step/page badge (e.g. "1 / 2", "2 / 2", "Ερώτηση 1 από 6") */}
-      <div className="flex justify-center">
-        {centerBadge && (
-          <span
-            className="px-4 py-1.5 rounded-full text-xs font-extrabold font-mono-tabular whitespace-nowrap"
-            style={{
-              backgroundColor: 'var(--bg-subtle)',
-              color: 'var(--brand-ink)',
-            }}
-          >
-            {centerBadge}
-          </span>
-        )}
+        {centerBadge &&
+          (isHome && onSwitchVersion ? (
+            <button
+              type="button"
+              onClick={onSwitchVersion}
+              aria-label={`Αλλαγή έκδοσης (τρέχουσα: ${centerBadge})`}
+              className="min-h-[38px] px-3.5 py-1 rounded-full text-xs font-extrabold whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer border transition-transform active:scale-95"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--brand-ink)',
+              }}
+            >
+              <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{centerBadge}</span>
+            </button>
+          ) : (
+            <span
+              className="px-3.5 py-1 rounded-full text-xs font-extrabold whitespace-nowrap"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                color: 'var(--brand-ink)',
+              }}
+            >
+              {centerBadge}
+            </span>
+          ))}
       </div>
 
       <div className="flex items-center justify-end gap-2">
         <AmbientNoiseControl />
         <button
           type="button"
+          onClick={onOpenCaregiver}
+          aria-label="Φροντιστής, Ασφάλεια & Τοποθεσία"
+          aria-current={isCaregiver ? 'page' : undefined}
+          className="w-11 h-11 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95 shrink-0"
+          style={{
+            backgroundColor: isCaregiver ? 'var(--accent-primary)' : 'var(--icon-circle-bg)',
+            color: isCaregiver ? 'var(--accent-text)' : 'var(--icon-circle-fg)',
+          }}
+        >
+          <Shield className="w-5 h-5" strokeWidth={2} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
           onClick={onOpenPrivacy}
           aria-label="Απόρρητο και δεδομένα"
           aria-current={isPrivacy ? 'page' : undefined}
-          className="w-12 h-12 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95 shrink-0"
+          className="w-11 h-11 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95 shrink-0"
           style={{
             backgroundColor: isPrivacy ? 'var(--accent-primary)' : 'var(--icon-circle-bg)',
             color: isPrivacy ? 'var(--accent-text)' : 'var(--icon-circle-fg)',
           }}
         >
-          <Settings className="w-6 h-6" strokeWidth={1.8} aria-hidden="true" />
+          <Settings className="w-5 h-5" strokeWidth={2} aria-hidden="true" />
         </button>
       </div>
     </header>
@@ -94,7 +125,7 @@ export function MitosBottomDock({
   onSelectPersonalise,
 }: MitosBottomDockProps) {
   const activeTab =
-    activeView === 'personalise' || activeView === 'survey'
+    activeView === 'personalise'
       ? 'personalise'
       : activeView === 'buddy'
       ? 'buddy'
@@ -147,7 +178,7 @@ export function MitosBottomDock({
         <button
           type="button"
           onClick={onSelectPersonalise}
-          aria-label="Εξατομίκευση εμπειρίας"
+          aria-label="Εμφάνιση και ρυθμίσεις"
           aria-current={activeTab === 'personalise' ? 'page' : undefined}
           className={`h-12 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
             activeTab === 'personalise' ? 'dock-tab-active' : ''

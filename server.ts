@@ -746,6 +746,250 @@ ${trimmedText ? `\nΚείμενο:\n${trimmedText}` : '\nΔιάβασε με α�
   });
 
   // ---------------------------------------------------------------------------
+  // STUDY ENHANCEMENTS (Batch 4): Active Recall, Mode-Adapted Quizzes, Step Solver
+  // ---------------------------------------------------------------------------
+  app.post('/api/study/active-recall', async (req: Request, res: Response) => {
+    try {
+      const { prompt, referenceAnswer, userAnswer, profile } = req.body as {
+        prompt?: string;
+        referenceAnswer?: string;
+        userAnswer?: string;
+        profile?: ProfileInput;
+      };
+
+      if (!referenceAnswer?.trim() || !userAnswer?.trim()) {
+        return res.status(400).json({
+          error: 'Χρειάζεται τόσο η αναφορά του μαθήματος όσο και η δική σου απάντηση.',
+        });
+      }
+
+      const response = await generateContentWithFallback({
+        contents: `Αξιολόγησε την ενεργή ανάκληση του χρήστη με ήπιο, ενθαρρυντικό τρόπο.
+Ερώτηση / Έννοια: ${(prompt || '').trim()}
+Σωστό περιεχόμενο αναφοράς: ${referenceAnswer.trim()}
+Απάντηση χρήστη με δικά του λόγια: ${userAnswer.trim()}
+
+Επίστρεψε JSON με:
+- recalledCorrectly: λίστα σημείων που θυμήθηκε σωστά
+- missedPoints: λίστα σημείων που ξέχασε ή χρειάζονται συμπλήρωση
+- encouragingFeedback: 1-2 ζεστές, καθαρές προτάσεις ενθάρρυνσης
+- modelSummary: σύντομη, ξεκάθαρη σύνοψη της ιδανικής απάντησης`,
+        config: {
+          systemInstruction: buildAdaptiveEngineDirectives(profile),
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              recalledCorrectly: { type: Type.ARRAY, items: { type: Type.STRING } },
+              missedPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
+              encouragingFeedback: { type: Type.STRING },
+              modelSummary: { type: Type.STRING },
+            },
+            required: ['recalledCorrectly', 'missedPoints', 'encouragingFeedback', 'modelSummary'],
+          },
+        },
+      });
+
+      const parsed = safeParseJson(response.text, 'Αδυναμία αξιολόγησης ενεργής ανάκλησης.');
+      res.json(parsed);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/study/quiz', async (req: Request, res: Response) => {
+    try {
+      const { text, fileBase64, fileMimeType, mode, profile } = req.body as {
+        text?: string;
+        fileBase64?: string;
+        fileMimeType?: string;
+        mode?: string;
+        profile?: ProfileInput;
+      };
+
+      if (!text?.trim() && !fileBase64) {
+        return res.status(400).json({
+          error: 'Δώσε κείμενο σημειώσεων ή ανέβασε αρχείο PDF/φωτογραφία για το τεστάκι.',
+        });
+      }
+
+      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+      if (fileBase64) {
+        const mediaCheck = validateGeminiInlineMedia(fileBase64, fileMimeType, true);
+        if (!mediaCheck.ok) {
+          return res.status(400).json({ error: mediaCheck.error });
+        }
+        parts.push({ inlineData: { mimeType: mediaCheck.mimeType, data: fileBase64 } });
+      }
+
+      const levelDirective =
+        mode === 'kids_elementary'
+          ? 'Επίπεδο Δημοτικού: 4 απλές, φιλικές ερωτήσεις τύπου visual_kids με 3 επιλογές και σύντομο symbolHint (1 ελληνική λέξη για εικονίδιο).'
+          : mode === 'kids_highschool'
+          ? 'Επίπεδο Γυμνασίου-Λυκείου: 4-5 ερωτήσεις μεικτών τύπων: multiple_choice (4 επιλογές), matching (3 ζεύγη στο matchingPairs) και short_answer.'
+          : 'Επίπεδο Πανεπιστημίου: 4-5 απαιτητικές ερωτήσεις multiple_choice και short_answer βασισμένες στις σημειώσεις/θέματα, με ΥΠΟΧΡΕΩΤΙΚΗ αναλυτική επεξήγηση (explanation) για κάθε σωστή απάντηση.';
+
+      parts.push({
+        text: `Δημιούργησε ένα τεστάκι εξάσκησης στα Ελληνικά από το παρακάτω υλικό.
+${levelDirective}
+Σε ΚΑΘΕ ερώτηση βάλε υποχρεωτικά καθαρή επεξήγηση (explanation).
+${text?.trim() ? `\nΥλικό:\n${text.trim()}` : '\nΧρησιμοποίησε το συνημμένο αρχείο.'}`,
+      });
+
+      const response = await generateContentWithFallback({
+        contents: [{ role: 'user', parts }],
+        config: {
+          systemInstruction: buildAdaptiveEngineDirectives(profile),
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING },
+              questions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    id: { type: Type.STRING },
+                    type: {
+                      type: Type.STRING,
+                      enum: ['multiple_choice', 'matching', 'short_answer', 'visual_kids'],
+                    },
+                    prompt: { type: Type.STRING },
+                    options: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    correctAnswer: { type: Type.STRING },
+                    matchingPairs: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          left: { type: Type.STRING },
+                          right: { type: Type.STRING },
+                        },
+                        required: ['left', 'right'],
+                      },
+                    },
+                    explanation: { type: Type.STRING },
+                    symbolHint: { type: Type.STRING },
+                  },
+                  required: ['id', 'type', 'prompt', 'correctAnswer', 'explanation'],
+                },
+              },
+            },
+            required: ['title', 'questions'],
+          },
+        },
+      });
+
+      const parsed = safeParseJson(response.text, 'Αδυναμία δημιουργίας τεστ.');
+      res.json(parsed);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/study/solve', async (req: Request, res: Response) => {
+    try {
+      const { problemText, fileBase64, fileMimeType, simplifyStepTitle, simplifyStepText, profile } =
+        req.body as {
+          problemText?: string;
+          fileBase64?: string;
+          fileMimeType?: string;
+          simplifyStepTitle?: string;
+          simplifyStepText?: string;
+          profile?: ProfileInput;
+        };
+
+      // Mode B: Simplify a single step when user clicks «Δεν το κατάλαβα»
+      if (simplifyStepText?.trim()) {
+        const response = await generateContentWithFallback({
+          contents: `Ο μαθητής πάτησε «Δεν το κατάλαβα» για το εξής βήμα επίλυσης:
+Βήμα: ${simplifyStepTitle || ''}
+Εξήγηση: ${simplifyStepText}
+
+Εξήγησε ΤΟ ΙΔΙΟ βήμα με ΠΟΛΥ πιο απλά καθημερινά λόγια, 2-3 σύντομες προτάσεις και ένα μικρό αριθμητικό ή απτό παράδειγμα.`,
+          config: {
+            systemInstruction: buildAdaptiveEngineDirectives({
+              ...profile,
+              languageLevel: 'very-simple',
+            }),
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                simplerExplanation: { type: Type.STRING },
+              },
+              required: ['simplerExplanation'],
+            },
+          },
+        });
+        const parsed = safeParseJson(response.text, 'Αδυναμία απλοποίησης βήματος.');
+        return res.json(parsed);
+      }
+
+      if (!problemText?.trim() && !fileBase64) {
+        return res.status(400).json({
+          error: 'Γράψε την άσκηση ή ανέβασε φωτογραφία της άσκησης για επίλυση βήμα-βήμα.',
+        });
+      }
+
+      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+      if (fileBase64) {
+        const mediaCheck = validateGeminiInlineMedia(fileBase64, fileMimeType, true);
+        if (!mediaCheck.ok) {
+          return res.status(400).json({ error: mediaCheck.error });
+        }
+        parts.push({ inlineData: { mimeType: mediaCheck.mimeType, data: fileBase64 } });
+      }
+
+      parts.push({
+        text: `Λύσε την άσκηση καθαρά ΒΗΜΑ-ΒΗΜΑ στα Ελληνικά, ώστε ο χρήστης να βλέπει μόνο 1 βήμα κάθε φορά.
+Για κάθε βήμα δώσε: stepNumber, title, explanation (καθαρή εξήγηση), simplerExplanation (ακόμη πιο απλή εξήγηση με καθημερινά λόγια) και προαιρετικά formulaOrKey.
+${problemText?.trim() ? `\nΆσκηση:\n${problemText.trim()}` : '\nΔιάβασε την άσκηση από τη φωτογραφία.'}`,
+      });
+
+      const response = await generateContentWithFallback({
+        contents: [{ role: 'user', parts }],
+        config: {
+          systemInstruction: buildAdaptiveEngineDirectives(profile),
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              problemSummary: { type: Type.STRING },
+              steps: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    stepNumber: { type: Type.INTEGER },
+                    title: { type: Type.STRING },
+                    explanation: { type: Type.STRING },
+                    simplerExplanation: { type: Type.STRING },
+                    formulaOrKey: { type: Type.STRING },
+                  },
+                  required: ['stepNumber', 'title', 'explanation', 'simplerExplanation'],
+                },
+              },
+              finalAnswer: { type: Type.STRING },
+            },
+            required: ['problemSummary', 'steps', 'finalAnswer'],
+          },
+        },
+      });
+
+      const parsed = safeParseJson(response.text, 'Αδυναμία επίλυσης της άσκησης.');
+      res.json(parsed);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // ---------------------------------------------------------------------------
   // MODE 3: "Έχω χαθεί" (Cognitive Offloading & Single-Priority Planner)
   // ---------------------------------------------------------------------------
   app.post('/api/prioritize', hfa.middleware.prioritize, async (req: Request, res: Response) => {

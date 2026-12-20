@@ -1,5 +1,6 @@
 import type {
   AccessibilityProfile,
+  ActiveRecallEvaluation,
   AdaptiveCard,
   AdaptiveCardsResponse,
   BuddyMode,
@@ -8,7 +9,10 @@ import type {
   InspectedColor,
   MemoryPromptAnswer,
   MemoryPromptsResponse,
+  MitosMode,
   PrioritizeResponse,
+  StudyQuizResponse,
+  StudySolverResponse,
   TaskPlanResponse,
   TaskStep,
   WeeklyScheduleResponse,
@@ -475,3 +479,42 @@ export function synthesizeSpeechApi(
 ): Promise<{ audioBase64: string; mimeType: string }> {
   return postJson('/api/speech/tts', { text }, { signal });
 }
+
+export function evaluateActiveRecallApi(params: {
+  prompt: string;
+  referenceAnswer: string;
+  userAnswer: string;
+  profile: AccessibilityProfile;
+}): Promise<ActiveRecallEvaluation> {
+  return postJson<ActiveRecallEvaluation>('/api/study/active-recall', params, {
+    explicitProfile: params.profile,
+  });
+}
+
+export function generateStudyQuizApi(params: {
+  text?: string;
+  fileBase64?: string;
+  fileMimeType?: string;
+  mode: MitosMode;
+  profile: AccessibilityProfile;
+}): Promise<StudyQuizResponse> {
+  return postJson<StudyQuizResponse>('/api/study/quiz', params, {
+    explicitProfile: params.profile,
+  });
+}
+
+export function solveStudyProblemApi(params: {
+  problemText?: string;
+  fileBase64?: string;
+  fileMimeType?: string;
+  simplifyStepTitle?: string;
+  simplifyStepText?: string;
+  profile: AccessibilityProfile;
+}): Promise<StudySolverResponse & { simplerExplanation?: string }> {
+  return postJson<StudySolverResponse & { simplerExplanation?: string }>(
+    '/api/study/solve',
+    params,
+    { explicitProfile: params.profile }
+  );
+}
+

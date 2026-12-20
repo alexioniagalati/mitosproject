@@ -3,7 +3,6 @@ import {
   Camera,
   Image as ImageIcon,
   ChevronLeft,
-  ChevronRight,
   Check,
   RotateCcw,
   Loader2,
@@ -16,6 +15,7 @@ import type {
   TaskPlanResponse,
   TaskStep,
 } from '../types/accessibility';
+import { MITOS_MODES } from '../utils/mitosModes';
 import { fileToEncodedMedia, urlToEncodedImage, type EncodedMedia } from '../utils/mediaHelpers';
 import { startTaskApi, breakDownStepApi } from '../utils/apiClient';
 import {
@@ -32,7 +32,7 @@ const DEMO_DESK_IMAGE = '/src/assets/images/demo_cluttered_desk_1795857332337.jp
 const ENERGY_PILLS: Array<{ id: EnergyLevel; label: string }> = [
   { id: 'low', label: 'Χαμηλή' },
   { id: 'medium', label: 'Μέτρια' },
-  { id: 'high', label: 'Καλή' },
+  { id: 'high', label: 'Υψηλή' },
 ];
 
 interface StartTaskViewProps {
@@ -40,6 +40,8 @@ interface StartTaskViewProps {
   initialDescription?: string;
   onConsumeInitialDescription?: () => void;
   onTriggerScreenFlash?: () => void;
+  onStepCompleted?: (stepTitle: string) => void;
+  onAllStepsCompleted?: (contextTitle: string) => void;
   onBackHome: () => void;
 }
 
@@ -48,10 +50,14 @@ export function StartTaskView({
   initialDescription,
   onConsumeInitialDescription,
   onTriggerScreenFlash,
+  onStepCompleted,
+  onAllStepsCompleted,
   onBackHome,
 }: StartTaskViewProps) {
+  const modeTitle = MITOS_MODES[profile.mode]?.buttons.stepView || 'Καθοδήγησέ με';
+
   const [description, setDescription] = useState(initialDescription || '');
-  const [energyLevel, setEnergyLevel] = useState<EnergyLevel>('medium');
+  const [energyLevel, setEnergyLevel] = useState<EnergyLevel>(profile.energy_level || 'medium');
   const [media, setMedia] = useState<EncodedMedia | null>(null);
   const [loading, setLoading] = useState(false);
   const [breakingDown, setBreakingDown] = useState(false);
@@ -65,6 +71,10 @@ export function StartTaskView({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setEnergyLevel(profile.energy_level || 'medium');
+  }, [profile.energy_level]);
 
   useEffect(() => {
     if (initialDescription) {
@@ -99,7 +109,7 @@ export function StartTaskView({
 
   const handleStartAnalysis = async () => {
     if (!description.trim() && !media) {
-      setError('Πρόσθεσε μια φωτογραφία ή πες σύντομα τι προσπαθείς να κάνεις.');
+      setError('Πρόσθεσε μια φωτογραφία ή πες σύντομα ποια εργασία θέλεις να σπάσουμε σε βήματα.');
       return;
     }
     setLoading(true);
@@ -118,7 +128,40 @@ export function StartTaskView({
       setCompletedIds([]);
       setIsFinished(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Αδυναμία ανάλυσης της εργασίας.');
+      // Offline-friendly fallback so single-step flow works even without network
+      const fallbackSteps: TaskStep[] = [
+        {
+          id: `offline-1-${Date.now()}`,
+          title: 'Ετοίμασε τον χώρο για 2 λεπτά',
+          instruction: `Πλησίασε το σημείο για: "${description.trim() || 'την εργασία σου'}" και άφησε μόνο ό,τι χρειάζεσαι.`,
+          estimatedMinutes: 3,
+          tip: 'Ένα μικρό ξεκίνημα αρκεί.',
+        },
+        {
+          id: `offline-2-${Date.now()}`,
+          title: 'Κάνε το πρώτο μικρό κομμάτι',
+          instruction: 'Αφιέρωσε 5 ήρεμα λεπτά στο πιο εύκολο μέρος της εργασίας.',
+          estimatedMinutes: 5,
+        },
+        {
+          id: `offline-3-${Date.now()}`,
+          title: 'Κλείσε & δώσε ένα μπράβο στον εαυτό σου',
+          instruction: 'Σημείωσε πού έφτασες και πάρε μια ανάσα.',
+          estimatedMinutes: 2,
+        },
+      ];
+      setPlan({
+        detectedContext: description.trim() || 'Εργασία βήμα-βήμα',
+        reassurance: 'Πάμε ήρεμα, strictly ένα βήμα τη φορά.',
+        steps: fallbackSteps,
+      });
+      setSteps(fallbackSteps);
+      setCurrentIndex(0);
+      setCompletedIds([]);
+      setIsFinished(false);
+      if (err instanceof Error && err.message) {
+        setError(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -126,14 +169,21 @@ export function StartTaskView({
 
   const currentStep = steps[currentIndex];
 
-  const handleNextStep = () => {
+  const handleCompleteCurrentStep = () => {
     if (!currentStep) return;
     setCompletedIds((prev) => (prev.includes(currentStep.id) ? prev : [...prev, currentStep.id]));
     notifyTaskStepCompleted();
+    onStepCompleted?.(currentStep.title);
+
+    if (profile.alertVibration && typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate(80);
+    }
+
     if (currentIndex + 1 < steps.length) {
       setCurrentIndex((i) => i + 1);
     } else {
       setIsFinished(true);
+      onAllStepsCompleted?.(plan?.detectedContext || description || 'Ολοκλήρωση βημάτων');
     }
   };
 
@@ -179,26 +229,25 @@ export function StartTaskView({
   };
 
   return (
-    <div className="max-w-xl mx-auto px-5 pt-2 pb-8 space-y-6">
-      {/* Page Title matching Guide_me mockups */}
+    <div className="max-w-xl mx-auto px-4 sm:px-5 pt-2 pb-10 space-y-6 text-left">
       <div className="flex items-center justify-between gap-3">
         <h1
-          className="text-3xl font-extrabold tracking-tight font-display"
+          className="text-2xl sm:text-3xl font-extrabold tracking-tight font-display"
           style={{ color: 'var(--brand-ink)' }}
         >
-          Καθοδήγησέ με
+          {modeTitle}
         </h1>
         {plan && (
           <button
             type="button"
             onClick={handleReset}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-bold cursor-pointer min-h-[44px]"
             style={{
               backgroundColor: 'var(--bg-subtle)',
               color: 'var(--text-secondary)',
             }}
           >
-            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
             <span>Νέα εργασία</span>
           </button>
         )}
@@ -211,7 +260,7 @@ export function StartTaskView({
         suggestedLabel="βήμα"
       />
 
-      {/* Stage 1: Guide_me_01 Input Card */}
+      {/* Stage 1: Single task input */}
       {!plan && (
         <section
           className="p-5 sm:p-6 rounded-[28px] border space-y-5 shadow-sm"
@@ -224,23 +273,22 @@ export function StartTaskView({
             className="text-lg font-extrabold font-display"
             style={{ color: 'var(--brand-ink)' }}
           >
-            Τι έχεις στο μυαλό σου αυτή τη στιγμή;
+            Ποια εργασία θέλεις να κάνουμε βήμα-βήμα;
           </h2>
 
-          {/* Soft-lavender textarea box with inline green mic pill */}
           <div
             className="p-4 rounded-[22px] space-y-3"
             style={{ backgroundColor: 'var(--bg-subtle)' }}
           >
             <label htmlFor="guide-task-input" className="sr-only">
-              Τι έχεις στο μυαλό σου αυτή τη στιγμή;
+              Περιγραφή εργασίας
             </label>
             <textarea
               id="guide-task-input"
               rows={4}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Τι προσπαθείς να κάνεις αυτή τη στιγμή;"
+              placeholder="π.χ. Να ετοιμάσω την τσάντα μου, να τακτοποιήσω το γραφείο, να πληρώσω έναν λογαριασμό..."
               className="w-full bg-transparent text-base resize-none focus:outline-none placeholder:opacity-70"
               style={{ color: 'var(--text-primary)' }}
             />
@@ -256,7 +304,6 @@ export function StartTaskView({
             </div>
           </div>
 
-          {/* Photo / Camera / Demo options cleanly integrated */}
           <div className="space-y-2.5">
             <input
               ref={fileInputRef}
@@ -278,31 +325,31 @@ export function StartTaskView({
               <button
                 type="button"
                 onClick={() => cameraInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-bold cursor-pointer min-h-[44px]"
                 style={{
                   backgroundColor: 'var(--tile-study-bg)',
                   color: 'var(--tile-study-sub)',
                 }}
               >
-                <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                <Camera className="w-4 h-4" aria-hidden="true" />
                 <span>Κάμερα</span>
               </button>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-bold cursor-pointer min-h-[44px]"
                 style={{
                   backgroundColor: 'var(--tile-lost-bg)',
                   color: 'var(--tile-lost-sub)',
                 }}
               >
-                <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                <ImageIcon className="w-4 h-4" aria-hidden="true" />
                 <span>Φωτογραφία</span>
               </button>
               <button
                 type="button"
                 onClick={handleLoadDemo}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-bold cursor-pointer min-h-[44px]"
                 style={{
                   backgroundColor: 'var(--tile-todo-bg)',
                   color: 'var(--tile-todo-sub)',
@@ -337,15 +384,11 @@ export function StartTaskView({
             )}
           </div>
 
-          {/* Energy Level selector — 3 pills matching Guide_me_01 */}
-          <div className="space-y-2.5">
-            <div
-              className="text-sm font-extrabold font-display"
-              style={{ color: 'var(--brand-ink)' }}
-            >
-              Πώς είναι η ενέργειά σου τώρα;
+          <div className="space-y-2">
+            <div className="text-sm font-extrabold font-display" style={{ color: 'var(--brand-ink)' }}>
+              Επίπεδο ενέργειας για αυτά τα βήματα:
             </div>
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-3 gap-2">
               {ENERGY_PILLS.map((opt) => {
                 const active = energyLevel === opt.id;
                 return (
@@ -354,7 +397,7 @@ export function StartTaskView({
                     type="button"
                     onClick={() => setEnergyLevel(opt.id)}
                     aria-pressed={active}
-                    className="py-2.5 px-3 rounded-full text-sm font-bold cursor-pointer transition-colors min-h-[44px]"
+                    className="py-3 px-3 rounded-2xl text-sm font-bold cursor-pointer transition-colors min-h-[52px]"
                     style={{
                       backgroundColor: active ? 'var(--tile-guide-bg)' : 'var(--bg-subtle)',
                       color: active ? 'var(--tile-guide-sub)' : 'var(--text-secondary)',
@@ -382,12 +425,11 @@ export function StartTaskView({
             </div>
           )}
 
-          {/* Full-width Deep Plum Continue Pill */}
           <button
             type="button"
             onClick={handleStartAnalysis}
             disabled={loading}
-            className="w-full py-3.5 px-6 rounded-full text-base font-extrabold font-display inline-flex items-center justify-center gap-2 cursor-pointer min-h-[54px] disabled:opacity-60 transition-transform active:scale-[0.99]"
+            className="w-full min-h-[80px] py-4 px-6 rounded-3xl text-lg font-extrabold font-display inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition-transform active:scale-[0.99]"
             style={{
               backgroundColor: 'var(--accent-primary)',
               color: 'var(--accent-text)',
@@ -395,40 +437,49 @@ export function StartTaskView({
           >
             {loading ? (
               <>
-                <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-                <span>Ετοιμάζω το πρώτο βήμα...</span>
+                <Loader2 className="w-6 h-6 animate-spin" aria-hidden="true" />
+                <span>Ετοιμάζω το 1ο βήμα...</span>
               </>
             ) : (
-              <span>Συνέχεια</span>
+              <span>Σπάσε το σε βήματα</span>
             )}
           </button>
         </section>
       )}
 
-      {/* Stage 2: Guide_me_02 Single Micro-Action Card */}
+      {/* Stage 2: STRICTLY ONE STEP AT A TIME (steps[currentIndex]) */}
       {plan && !isFinished && currentStep && (
-        <section className="space-y-6 pt-2" aria-live="polite">
-          {/* Sage Kicker */}
-          <div className="text-center">
+        <section className="space-y-5 pt-1" aria-live="polite">
+          <div className="flex items-center justify-between gap-2">
             <span
-              className="text-xs sm:text-sm font-extrabold uppercase tracking-wider font-display tabular-nums"
-              style={{ color: 'var(--tile-guide-sub)' }}
+              className="px-4 py-1.5 rounded-full text-xs font-extrabold uppercase tracking-wider font-mono-tabular"
+              style={{
+                backgroundColor: 'var(--tile-guide-bg)',
+                color: 'var(--tile-guide-sub)',
+              }}
             >
-              {currentStep.isMicroStep ? 'ΑΠΛΟΠΟΙΗΜΕΝΟ ΒΗΜΑ' : 'ΜΙΚΡΟ-ΕΝΕΡΓΕΙΑ'} (~
-              {currentStep.estimatedMinutes} ΛΕΠΤΑ)
+              ΒΗΜΑ {currentIndex + 1} ΑΠΟ {steps.length} (~{currentStep.estimatedMinutes} ΛΕΠΤΑ)
             </span>
+            {currentStep.isMicroStep && (
+              <span
+                className="text-xs font-extrabold"
+                style={{ color: 'var(--tile-study-sub)' }}
+              >
+                Απλοποιημένο μικρο-βήμα
+              </span>
+            )}
           </div>
 
-          {/* Centered Soft-Lavender Single-Step Focal Card */}
           <article
-            className="p-7 sm:p-9 rounded-[28px] text-center space-y-4 adaptive-prose shadow-sm"
+            className="p-6 sm:p-8 rounded-[28px] text-left space-y-4 adaptive-prose shadow-sm border"
             style={{
               backgroundColor: 'var(--tile-lost-bg)',
+              borderColor: 'var(--border-hairline)',
               color: 'var(--text-primary)',
             }}
           >
             {(profile.aacSymbolSet || 'arasaac') !== 'off' && (
-              <div className="flex justify-center">
+              <div className="flex justify-start">
                 <AacPictogram
                   text={`${currentStep.objectFocus || ''} ${currentStep.title} ${currentStep.instruction}`}
                   symbolSet={profile.aacSymbolSet || 'arasaac'}
@@ -444,10 +495,10 @@ export function StartTaskView({
 
             {currentStep.objectFocus && (
               <div
-                className="text-xs font-bold uppercase tracking-wide"
+                className="text-xs font-extrabold uppercase tracking-wide"
                 style={{ color: 'var(--tile-lost-sub)' }}
               >
-                {currentStep.objectFocus}
+                Εστίαση: {currentStep.objectFocus}
               </div>
             )}
 
@@ -463,12 +514,12 @@ export function StartTaskView({
             </p>
 
             {currentStep.tip && (
-              <p className="text-sm pt-1" style={{ color: 'var(--text-secondary)' }}>
-                {currentStep.tip}
+              <p className="text-sm pt-1 font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                Συμβουλή: {currentStep.tip}
               </p>
             )}
 
-            <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+            <div className="pt-2">
               <ReadAloudButton
                 compact
                 text={`${currentStep.title}. ${currentStep.instruction}`}
@@ -492,13 +543,27 @@ export function StartTaskView({
             </div>
           )}
 
-          {/* 3-button row matching Guide_me_02: < Προηγούμενο | Απλοποίηση | Επόμενο > */}
-          <div className="grid grid-cols-3 gap-2.5">
+          {/* Primary Motor-Accessible >=80px Advance CTA: ONLY advances on user confirmation */}
+          <button
+            type="button"
+            onClick={handleCompleteCurrentStep}
+            className="w-full min-h-[84px] px-6 py-4 rounded-[26px] text-lg sm:text-xl font-extrabold font-display inline-flex items-center justify-center gap-3 cursor-pointer shadow-md transition-transform active:scale-[0.98]"
+            style={{
+              backgroundColor: 'var(--accent-primary)',
+              color: 'var(--accent-text)',
+            }}
+          >
+            <Check className="w-7 h-7 shrink-0" aria-hidden="true" />
+            <span>Ολοκλήρωσα / Έτοιμο</span>
+          </button>
+
+          {/* Secondary controls */}
+          <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
               onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
               disabled={currentIndex === 0}
-              className="py-3 px-2.5 rounded-full border text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1 cursor-pointer min-h-[48px] disabled:opacity-40"
+              className="py-3.5 px-4 rounded-2xl border text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer min-h-[54px] disabled:opacity-40"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-hairline)',
@@ -506,14 +571,14 @@ export function StartTaskView({
               }}
             >
               <ChevronLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">Προηγούμενο</span>
+              <span>Προηγούμενο βήμα</span>
             </button>
 
             <button
               type="button"
               onClick={handleMakeSmaller}
               disabled={breakingDown}
-              className="py-3 px-2.5 rounded-full text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer min-h-[48px] disabled:opacity-60"
+              className="py-3.5 px-4 rounded-2xl text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer min-h-[54px] disabled:opacity-60"
               style={{
                 backgroundColor: 'var(--tile-study-bg)',
                 color: 'var(--tile-study-sub)',
@@ -524,55 +589,8 @@ export function StartTaskView({
               ) : (
                 <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
               )}
-              <span className="truncate">{breakingDown ? 'Μικραίνει...' : 'Απλοποίηση'}</span>
+              <span>{breakingDown ? 'Μικραίνει...' : 'Κάνε το πιο μικρό'}</span>
             </button>
-
-            <button
-              type="button"
-              onClick={handleNextStep}
-              className="py-3 px-2.5 rounded-full text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer min-h-[48px]"
-              style={{
-                backgroundColor:
-                  currentIndex + 1 === steps.length
-                    ? 'var(--accent-primary)'
-                    : 'var(--bg-surface)',
-                color:
-                  currentIndex + 1 === steps.length
-                    ? 'var(--accent-text)'
-                    : 'var(--brand-ink)',
-                border:
-                  currentIndex + 1 === steps.length
-                    ? 'none'
-                    : '1px solid var(--border-hairline)',
-              }}
-            >
-              <span className="truncate">
-                {currentIndex + 1 === steps.length ? 'Τέλος' : 'Επόμενο'}
-              </span>
-              {currentIndex + 1 === steps.length ? (
-                <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
-              ) : (
-                <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-
-          {/* Centered Sage Step Progress Pill */}
-          <div className="flex flex-col items-center gap-2">
-            <span
-              className="px-5 py-2 rounded-full text-xs font-extrabold uppercase tracking-wider font-mono-tabular"
-              style={{
-                backgroundColor: 'var(--tile-guide-bg)',
-                color: 'var(--tile-guide-sub)',
-              }}
-            >
-              ΒΗΜΑ {currentIndex + 1} ΑΠΟ {steps.length}
-            </span>
-            {plan.reassurance && (
-              <p className="text-xs text-center max-w-sm" style={{ color: 'var(--text-muted)' }}>
-                {plan.reassurance}
-              </p>
-            )}
           </div>
         </section>
       )}
@@ -580,52 +598,38 @@ export function StartTaskView({
       {/* Stage 3: Calm Completion */}
       {plan && isFinished && (
         <section
-          className="p-8 rounded-[28px] text-center space-y-5 shadow-sm"
+          className="p-7 rounded-[28px] text-left space-y-5 shadow-sm border"
           style={{
             backgroundColor: 'var(--tile-guide-bg)',
+            borderColor: 'var(--border-hairline)',
             color: 'var(--text-primary)',
           }}
         >
-          {(profile.aacSymbolSet || 'arasaac') !== 'off' ? (
-            <div className="flex justify-center">
-              <AacPictogram
-                text="διάλειμμα"
-                symbolSet={profile.aacSymbolSet || 'arasaac'}
-                theme={profile.visualTheme}
-                localOnlyMode={profile.localOnlyMode}
-                fallbackSlug="break"
-                fallbackQuery="διάλειμμα"
-                size="lg"
-                showLabel
-              />
-            </div>
-          ) : (
-            <div
-              className="w-12 h-12 rounded-full mx-auto flex items-center justify-center"
-              style={{
-                backgroundColor: 'var(--tile-guide-sub)',
-                color: '#ffffff',
-              }}
-            >
-              <Check className="w-6 h-6" aria-hidden="true" />
-            </div>
-          )}
+          <div
+            className="w-14 h-14 rounded-2xl flex items-center justify-center"
+            style={{
+              backgroundColor: 'var(--tile-guide-sub)',
+              color: '#ffffff',
+            }}
+          >
+            <Check className="w-8 h-8" aria-hidden="true" />
+          </div>
           <h2
             className="text-2xl font-extrabold font-display"
             style={{ color: 'var(--brand-ink)' }}
           >
-            Τα κατάφερες, ένα βήμα τη φορά.
+            Τα κατάφερες, ένα βήμα τη φορά!
           </h2>
-          <p className="text-sm sm:text-base" style={{ color: 'var(--text-secondary)' }}>
+          <p className="text-base" style={{ color: 'var(--text-secondary)' }}>
             Ολοκληρώθηκαν{' '}
             <span className="font-mono-tabular font-bold">{completedIds.length}</span> βήματα.
-            Πάρε μια ήρεμη ανάσα πριν το επόμενο.
+            Η πρόοδός σου προστέθηκε στις μικρές σου νίκες 48 ωρών.
           </p>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+          <div className="flex flex-wrap gap-3 pt-2">
             <button
               type="button"
               onClick={handleReset}
-              className="px-6 py-3 rounded-full text-sm font-extrabold cursor-pointer min-h-[46px]"
+              className="flex-1 min-h-[64px] px-6 py-3 rounded-2xl text-base font-extrabold cursor-pointer"
               style={{
                 backgroundColor: 'var(--accent-primary)',
                 color: 'var(--accent-text)',
@@ -636,9 +640,10 @@ export function StartTaskView({
             <button
               type="button"
               onClick={onBackHome}
-              className="px-6 py-3 rounded-full text-sm font-bold cursor-pointer min-h-[46px]"
+              className="flex-1 min-h-[64px] px-6 py-3 rounded-2xl text-base font-bold cursor-pointer border"
               style={{
                 backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-hairline)',
                 color: 'var(--text-primary)',
               }}
             >

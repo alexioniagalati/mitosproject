@@ -67,27 +67,28 @@
   --a11y-line-height: 1.6;
 }
 
-/* Calm Low-Glare Theme */
+/* Warm Cream Theme (Ζεστό – Κρεμ: beige + dark gray) */
+html.theme-cream,
 html.theme-calm {
-  --bg-canvas: #eef1ec;
-  --bg-gradient: linear-gradient(180deg, #eff2ed 0%, #eaeef0 100%);
-  --bg-surface: #f7f9f6;
-  --bg-subtle: #e5ebe4;
-  --border-hairline: #cfd8ce;
-  --border-strong: #b4c2b5;
-  --text-primary: #1f2a24;
-  --text-secondary: #2e3d34;
-  --text-muted: #3d4e44;
-  --brand-ink: #2b4c3f;
-  --accent-primary: #305749;
-  --accent-primary-hover: #234337;
-  --accent-soft: #dce8e2;
+  --bg-canvas: #f5efe2;
+  --bg-gradient: linear-gradient(180deg, #f6f0e4 0%, #efe7d6 100%);
+  --bg-surface: #fbf8f1;
+  --bg-subtle: #ede5d4;
+  --border-hairline: #ddd2bc;
+  --border-strong: #c2b296;
+  --text-primary: #2a2826;
+  --text-secondary: #3f3b37;
+  --text-muted: #57524c;
+  --brand-ink: #382c42;
+  --accent-primary: #4c3366;
+  --accent-primary-hover: #3b2452;
+  --accent-soft: #e6dcf0;
   --accent-text: #ffffff;
-  --icon-circle-bg: #cfdcd5;
-  --icon-circle-fg: #2b4c3f;
-  --dock-bg: #cfdbd4;
-  --dock-pill: #edf3ef;
-  --dock-ink: #254539;
+  --icon-circle-bg: #e0d4be;
+  --icon-circle-fg: #2a2826;
+  --dock-bg: #dfd3bc;
+  --dock-pill: #f7f1e5;
+  --dock-ink: #382c42;
 }
 
 /* Mitos Dark Theme — exact mockup palette */
@@ -210,11 +211,25 @@ html.theme-high-contrast {
     background: var(--bg-gradient);
     background-attachment: fixed;
     color: var(--text-primary);
+    font-weight: var(--a11y-font-weight, 400);
     word-spacing: var(--a11y-word-spacing);
     letter-spacing: var(--a11y-letter-spacing);
     line-height: var(--a11y-line-height);
+    text-align: left;
     -webkit-font-smoothing: antialiased;
     min-height: 100vh;
+  }
+
+  p, li, article, section {
+    text-align: left;
+  }
+
+  html.font-bold-clear body,
+  html.font-bold-clear p,
+  html.font-bold-clear li,
+  html.font-bold-clear span,
+  html.font-bold-clear button {
+    font-weight: 600;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -260,6 +275,21 @@ html.reduce-motion *::after {
 
 .mitos-float {
   animation: mitos-float 3.8s ease-in-out infinite;
+}
+
+@keyframes mitos-breathe {
+  0%, 100% {
+    transform: scale(0.95);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+.mitos-breathe {
+  animation: mitos-breathe 6s ease-in-out infinite;
 }
 
 .font-mono-tabular {
